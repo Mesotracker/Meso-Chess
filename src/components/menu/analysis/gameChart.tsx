@@ -1,17 +1,20 @@
 import { move, moveRating } from "@/engine/stockfish"
 import { useEffect, useState } from "react"
 import { getLastBookMove } from "./moves/moves"
+import { getRatingCssVar } from "@/engine/ratings"
+
+function importantCssVar(rating: moveRating) {
+    return getRatingCssVar(rating).slice(2)
+}
 
 function isImportantMove(moveNumber: number, rating: moveRating | undefined, prevRating: moveRating | undefined, nextRating: moveRating | undefined, lastBookMove: number): string | undefined {
     if (!rating) return
 
-    if (moveNumber === lastBookMove) return 'highlightBook'
-    if (rating === 'best' && prevRating === 'inaccuracy') return 'highlightBest'
-    if (rating === 'blunder') return 'highlightBlunder'
-    if (rating === 'mistake') return 'highlightMistake'
-    if (rating === 'miss') return 'highlightMiss'
-    if (rating === 'great') return 'highlightGreat'
-    if (rating === 'brilliant') return 'highlightBrilliant'
+    if (moveNumber === lastBookMove) return importantCssVar('book')
+    if (rating === 'best' && prevRating === 'basic') return importantCssVar('best')
+
+    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'bestFork', 'bestPin']
+    if (importantRatings.includes(rating)) return importantCssVar(rating)
 
     return
 }
@@ -107,10 +110,9 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
         return moveNumber / maxNumber
     }
 
-    const upperFirstLetter = (str: string) => str[0]?.toUpperCase() + str.substring(1)
-    
     const lastBookMove = getLastBookMove(moves)
-    const strokeColor = moves[moveNumber].moveRating !== 'forced' ? `highlight${upperFirstLetter(moves[moveNumber].moveRating ?? '')}` : 'foregroundGrey'
+    const currentRating = moves[moveNumber].moveRating
+    const strokeColor = currentRating && currentRating !== 'forced' ? importantCssVar(currentRating) : 'foregroundGrey'
 
     return (
         <svg onClick={changeMoveNumber} onMouseMove={hoverMove} onMouseLeave={() => setHoveredMove(NaN)} width={size.width} height={size.height} className="bg-evaluationBarBlack rounded-borderRoundness">

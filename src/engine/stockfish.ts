@@ -1,6 +1,10 @@
 import { players } from "@/context/analyze";
 import { BISHOP, Chess, Color, KNIGHT, Move, PAWN, PieceSymbol, QUEEN, ROOK, Square, WHITE } from "chess.js";
 import { SetStateAction } from "react";
+import { countAllowedForks, countFutureTacticReplies, getWinningMajorCapture, isForkMove, isPinSkewerDiscovered } from "./tactics";
+import type { moveRating } from "./ratings";
+
+export type { moveRating };
 
 export type result = '1-0' | '0-1' | '1/2-1/2' | '*' | ''
 
@@ -15,7 +19,6 @@ export type square = {
     col: number,
 }
 
-export type moveRating = "forced" | "brilliant" | "great" | "best" | "excellent" | "good" | "book" | "inaccuracy" | "mistake" | "miss" | "blunder"
 
 export interface move {
     fen: string,
@@ -30,6 +33,8 @@ export interface move {
     san?: string,
     sacrifice?: boolean,
     previousStaticEvals?: string[][],
+    whiteEval?: number | null,
+    mateInWhite?: number | null,
 }
 
 export interface openings {
@@ -37,10 +42,35 @@ export interface openings {
 }
 
 const COMMENTS = {
-    brilliant: [
+    critical: [
+        'This move allows an exceptionally terrible tactic: a forced mate, a major piece, or multiple forks.',
+        'A critical error that hands your opponent a decisive continuation.',
+        'This move allows your opponent to win a major piece, force mate, or create multiple forks.',
+    ],
+    genius: [
         'You found a brilliant way to sacrifice a piece.',
         'This sacrifice showcases a deep understanding of the position.',
         'A bold and exceptional sacrifice to gain a strategic edge.',
+    ],
+    tacticalBrilliant: [
+        'A brilliant sacrifice that keeps creating tactical chances, including forks, in the follow-up.',
+        'This sacrifice sets up multiple future tactics that your opponent cannot fully contain.',
+        'A deep sacrifice that guarantees tactical opportunities, including forks, on several replies.',
+    ],
+    terminalBrilliant: [
+        'A brilliant sacrifice that starts a forced checkmate.',
+        'This sacrifice is the first step of an unavoidable checkmate.',
+        'A brilliant sacrifice that keeps the forced checkmate on track.',
+    ],
+    bestFork: [
+        'The best move, and it creates a fork.',
+        'This is the most precise move and it forks two or more pieces.',
+        'The optimal move, winning material with a fork.',
+    ],
+    bestPin: [
+        'The best move, and it creates a pin, skewer or discovered attack.',
+        'This is the most precise move and it creates a pin, skewer or discovered attack.',
+        'The optimal move, with a pin, skewer or discovered attack attached.',
     ],
     great: [
         "You capitalized on your opponent's mistake effectively.",
@@ -52,12 +82,12 @@ const COMMENTS = {
         'This was the most optimal move you could play here.',
         'The most precise and effective move for this scenario.',
     ],
-    excellent: [
+    good: [
         'This was not the absolute best move, but it is just as strong.',
-        'An excellent move that fits the demands of the position perfectly. It is not the best though.',
+        'A good move that fits the demands of the position perfectly. It is not the best though.',
         'A top-tier choice, even if not the single best move.',
     ],
-    good: [
+    basic: [
         'This is not among the best moves, but it is still acceptable.',
         'An acceptable move, but there were better options.',
         'This move works, but it misses stronger alternatives.',
@@ -260,7 +290,7 @@ async function getBestMove(program: Worker, depth: number, signal: AbortSignal):
     })
 }
 
-function getMoveRating(staticEval: string[], previousStaticEvals: string[][], bestMoveSan: string, moveSan: string, fen: string, color: Color, sacrifice: boolean, previousSacrice: boolean, openings: openings): { comment: string, moveRating: moveRating } {
+function getMoveRating(staticEval: string[], previousStaticEvals: string[][], bestMoveSan: string, moveSan: string, fen: string, color: Color, sacrifice: boolean, previousSacrice: boolean, openings: openings, chessMove: Move): { comment: string, moveRating: moveRating } {
     if (previousStaticEvals[0] === undefined) previousStaticEvals[0] = []
     if (previousStaticEvals[1] === undefined) previousStaticEvals[1] = []
     if (previousStaticEvals[2] === undefined) previousStaticEvals[2] = []
@@ -270,6 +300,7 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     const previousWinig = Number(previousStaticEvals[0][1]) > 0
 
     const previousColor = invertColor(color)
+    const moverColor = previousColor
 
     function getRandomCommentNumber() {
         return getRandomNumber(3)
@@ -278,9 +309,8 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     const commentNumber = getRandomCommentNumber()
 
     function getStandardRating(diff: number) {
-        let rating: moveRating = 'excellent'
-        if (diff >= 0.4) rating = 'good'
-        if (diff >= 0.8) rating = 'inaccuracy'
+        let rating: moveRating = 'good'
+        if (diff >= 0.4) rating = 'basic'
         if (diff >= 4) rating = 'blunder'
 
         return rating
@@ -352,8 +382,8 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     const evaluationDiff = color === "w" ? getPreviousStaticEvalAmount(0) - staticEvalAmount : staticEvalAmount - getPreviousStaticEvalAmount(0)
     const standardRating = getStandardRating(evaluationDiff)
 
-    const previousMistake = getWasNotMateRelated(0) && getWasNotMateRelated(1) && getPreviousStandardRating(0) === "inaccuracy" && getPreviousEvaluationDiff(0) >= 1.2 && (losingGeatAdvantage(getPreviousStaticEvalAmount(0), getPreviousStaticEvalAmount(1), previousColor) || givingGeatAdvantage(getPreviousStaticEvalAmount(0), getPreviousStaticEvalAmount(1), previousColor))
-    const previousPreviousMistake = getWasNotMateRelated(1) && getWasNotMateRelated(2) && getPreviousStandardRating(1) === "inaccuracy" && getPreviousEvaluationDiff(1) >= 1.2 && (losingGeatAdvantage(getPreviousStaticEvalAmount(1), getPreviousStaticEvalAmount(2), color) || givingGeatAdvantage(getPreviousStaticEvalAmount(1), getPreviousStaticEvalAmount(2), color))
+    const previousMistake = getWasNotMateRelated(0) && getWasNotMateRelated(1) && getPreviousEvaluationDiff(0) < 4 && getPreviousEvaluationDiff(0) >= 1.2 && (losingGeatAdvantage(getPreviousStaticEvalAmount(0), getPreviousStaticEvalAmount(1), previousColor) || givingGeatAdvantage(getPreviousStaticEvalAmount(0), getPreviousStaticEvalAmount(1), previousColor))
+    const previousPreviousMistake = getWasNotMateRelated(1) && getWasNotMateRelated(2) && getPreviousEvaluationDiff(1) < 4 && getPreviousEvaluationDiff(1) >= 1.2 && (losingGeatAdvantage(getPreviousStaticEvalAmount(1), getPreviousStaticEvalAmount(2), color) || givingGeatAdvantage(getPreviousStaticEvalAmount(1), getPreviousStaticEvalAmount(2), color))
 
     const previousMiss =
     (
@@ -361,38 +391,41 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
         &&
         (previousPreviousMistake || getPreviousStandardRating(1) === "blunder")
         &&
-        (getPreviousStandardRating(0) === "blunder" || getPreviousStandardRating(0) === "inaccuracy")
+        (getPreviousEvaluationDiff(0) >= 0.8)
         &&
         (getPreviousEvaluationDiff(0) <= getPreviousEvaluationDiff(1) + 0.5)
     )
 
-    // brilliant - sacrifice
-    const previousBrilliant = getWasNotMateRelated(0) && previousSacrice && getPreviousStandardRating(0) === 'excellent'
+    // terminal brilliant - sacrifice starting a forced mate
+    if (sacrifice && previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && winning) return { moveRating: 'terminalBrilliant', comment: COMMENTS.terminalBrilliant[commentNumber] }
+
+    // terminal brilliant - sacrifice keeping the forced mate
+    if (sacrifice && previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && winning) return { moveRating: 'terminalBrilliant', comment: COMMENTS.terminalBrilliant[commentNumber] }
+
+    // tactical brilliant - sacrifice with multiple future tactical replies
+    if (sacrifice && isNotMateRelated && standardRating === 'good' && countFutureTacticReplies(fen, moverColor) >= 2) return { moveRating: 'tacticalBrilliant', comment: COMMENTS.tacticalBrilliant[commentNumber] }
+
+    // genius - sacrifice that recovers from an opponent error
+    const previousBrilliant = getWasNotMateRelated(0) && previousSacrice && getPreviousStandardRating(0) === 'good'
     if (
         !previousBrilliant
         &&
         isNotMateRelated
         &&
-        standardRating === 'excellent'
+        standardRating === 'good'
         &&
         sacrifice
         &&
         (
-            getPreviousStandardRating(0) === 'inaccuracy' || getPreviousStandardRating(0) === 'blunder'
+            getPreviousEvaluationDiff(0) >= 0.8
             ||
             (
-                !(getPreviousStandardRating(1) === 'inaccuracy' || getPreviousStandardRating(1) === 'blunder')
+                !(getPreviousEvaluationDiff(1) >= 0.8)
                 &&
-                (getPreviousStandardRating(2) === 'inaccuracy' || getPreviousStandardRating(2) === 'blunder')
+                (getPreviousEvaluationDiff(2) >= 0.8)
             )
         )
-    ) return { moveRating: 'brilliant', comment: COMMENTS.brilliant[commentNumber] }
-
-    // brilliant - start mate
-    if (sacrifice && previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && winning) return { moveRating: 'brilliant', comment: COMMENTS.brilliant[commentNumber] }
-
-    // brilliant - right move to mate
-    if (sacrifice && previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && winning) return { moveRating: 'brilliant', comment: COMMENTS.brilliant[commentNumber] }
+    ) return { moveRating: 'genius', comment: COMMENTS.genius[commentNumber] }
 
     // great - gaining advantage
     if (
@@ -402,34 +435,54 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
         &&
         isNotMateRelated
         &&
-        standardRating === 'excellent'
+        standardRating === 'good'
         &&
         (previousMistake || getPreviousStandardRating(0) === 'blunder')
     ) return { moveRating: 'great', comment: COMMENTS.great[commentNumber] }
+
+    // critical - allows a forced mate, but not the move that delivers mate
+    const previousMoverEvaluation = getPreviousStaticEvalAmount(0)
+    const notAlreadyLost = previousMoverEvaluation > -2
+
+    if (previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && Boolean(staticEval[1]) && !winning && notAlreadyLost) return { moveRating: 'critical', comment: COMMENTS.critical[commentNumber] }
+    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && !winning && previousWinig) return { moveRating: 'critical', comment: COMMENTS.critical[commentNumber] }
+
+    // critical - hangs a major piece or allows multiple forks
+    if (isNotMateRelated && notAlreadyLost && evaluationDiff >= 2) {
+        const hangingMajor = getWinningMajorCapture(fen, moverColor)
+        const allowedForks = countAllowedForks(fen, color)
+
+        if (hangingMajor || allowedForks >= 2) return { moveRating: 'critical', comment: COMMENTS.critical[commentNumber] }
+    }
 
     // best
     const isBest = bestMoveSan === moveSan
     if (isBest && staticEval[0] === 'mate' && !staticEval[1]) return { moveRating: 'best', comment: COMMENTS.mate[commentNumber] }
 
-    if (isBest) return { moveRating: 'best', comment: COMMENTS.best[commentNumber] }
+    if (isBest) {
+        if (isForkMove(chessMove)) return { moveRating: 'bestFork', comment: COMMENTS.bestFork[commentNumber] }
+        if (isPinSkewerDiscovered(chessMove)) return { moveRating: 'bestPin', comment: COMMENTS.bestPin[commentNumber] }
 
-    // excellent - mate
-    if (staticEval[0] === 'mate' && !staticEval[1]) return { moveRating: 'excellent', comment: COMMENTS.mate[commentNumber] }
+        return { moveRating: 'best', comment: COMMENTS.best[commentNumber] }
+    }
 
-    // excellent - start mate
-    if (previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && winning) return { moveRating: 'excellent', comment: COMMENTS.mateIn[commentNumber] }
+    // good - mate
+    if (staticEval[0] === 'mate' && !staticEval[1]) return { moveRating: 'good', comment: COMMENTS.mate[commentNumber] }
 
-    // excellent - right move to mate
-    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && winning) return { moveRating: 'excellent', comment: COMMENTS.mateIn[commentNumber] }
+    // good - start mate
+    if (previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && winning) return { moveRating: 'good', comment: COMMENTS.mateIn[commentNumber] }
 
-    // good - delay mate
-    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && !keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && winning) return { moveRating: 'good', comment: COMMENTS.delayMate[commentNumber] }
+    // good - right move to mate
+    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && winning) return { moveRating: 'good', comment: COMMENTS.mateIn[commentNumber] }
 
-    // good - advance mate
-    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && advanceMate(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && !winning) return { moveRating: 'good', comment: COMMENTS.advanceMate[commentNumber] }
+    // basic - delay mate
+    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && !keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && winning) return { moveRating: 'basic', comment: COMMENTS.delayMate[commentNumber] }
 
-    // miss - mate
-    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] !== 'mate' && previousWinig) return { moveRating: 'miss', comment: COMMENTS.missMate[commentNumber] }
+    // basic - advance mate
+    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && advanceMate(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && !winning) return { moveRating: 'basic', comment: COMMENTS.advanceMate[commentNumber] }
+
+    // mistake - mate
+    if (previousStaticEvals[0][0] === 'mate' && staticEval[0] !== 'mate' && previousWinig) return { moveRating: 'mistake', comment: COMMENTS.missMate[commentNumber] }
 
     // miss - gain advantage
     if (
@@ -439,26 +492,19 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
         &&
         (previousMistake || getPreviousStandardRating(0) === 'blunder')
         &&
-        (standardRating === "blunder" || standardRating === "inaccuracy")
+        (standardRating === "blunder" || evaluationDiff >= 0.8)
         &&
         (evaluationDiff <= getPreviousEvaluationDiff(0) + 0.5)
-    ) return { moveRating: 'miss', comment: COMMENTS.missAdvantage[commentNumber] }
+    ) return { moveRating: 'mistake', comment: COMMENTS.missAdvantage[commentNumber] }
 
     // mistake - lose advantage
-    if (isNotMateRelated && standardRating === "inaccuracy" && evaluationDiff >= 1.2 && losingGeatAdvantage(staticEvalAmount, getPreviousStaticEvalAmount(0), color)) return { moveRating: 'mistake', comment: COMMENTS.loseAdvantage[commentNumber] }
+    if (isNotMateRelated && standardRating === "basic" && evaluationDiff >= 1.2 && losingGeatAdvantage(staticEvalAmount, getPreviousStaticEvalAmount(0), color)) return { moveRating: 'mistake', comment: COMMENTS.loseAdvantage[commentNumber] }
 
     // mistake - give advantage
-    if (isNotMateRelated && standardRating === "inaccuracy" && evaluationDiff >= 1.2 && givingGeatAdvantage(staticEvalAmount, getPreviousStaticEvalAmount(0), color)) return { moveRating: 'mistake', comment: COMMENTS.giveAdvantage[commentNumber] }
+    if (isNotMateRelated && standardRating === "basic" && evaluationDiff >= 1.2 && givingGeatAdvantage(staticEvalAmount, getPreviousStaticEvalAmount(0), color)) return { moveRating: 'mistake', comment: COMMENTS.giveAdvantage[commentNumber] }
 
     // mistake - mate
     if (previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && !winning && (color === WHITE ? getPreviousStaticEvalAmount(0) <= -2 : getPreviousStaticEvalAmount(0) >= 2)) return { moveRating: 'mistake', comment: COMMENTS.gettingMated[commentNumber] }
-
-    // blunder - mate
-    if (
-        (previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && !winning)
-        ||
-        (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && !winning && previousWinig)
-    ) return { moveRating: 'blunder', comment: COMMENTS.gettingMated[commentNumber] }
 
     return { moveRating: standardRating, comment: COMMENTS[standardRating][commentNumber] }
 }
@@ -674,13 +720,18 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
         forced = isForced(move)
     }
 
-    const { moveRating, comment } = forced ? { moveRating: 'forced', comment: COMMENTS.forced[getRandomNumber(3)] } as { moveRating: moveRating, comment: string } : getMoveRating(staticEval, previousStaticEvals, previousBestMoveSan ?? "", move.san, move.after, move.color, sacrifice, previousSacrifice, openings)
+    const { moveRating, comment } = forced ? { moveRating: 'forced', comment: COMMENTS.forced[getRandomNumber(3)] } as { moveRating: moveRating, comment: string } : getMoveRating(staticEval, previousStaticEvals, previousBestMoveSan ?? "", move.san, move.after, move.color, sacrifice, previousSacrifice, openings, move)
 
     if (chess.isGameOver()) bestMove = undefined
 
     const bestMoveSan = bestMove ? moveToSan(bestMove, bestMoveCoronation, fen) : undefined
 
     const newPreviousStaticEval = [staticEval, ...previousStaticEvals]
+
+    const whiteEval = staticEval[0] === 'mate'
+        ? (staticEval[1] === undefined ? (move.color === 'w' ? 10 : -10) : null)
+        : staticEval[1] === undefined ? null : Number(staticEval[1]) / 100 * (color === 'w' ? 1 : -1)
+    const mateInWhite = staticEval[0] === 'mate' && staticEval[1] !== undefined ? Number(staticEval[1]) * (color === 'w' ? 1 : -1) : null
 
     return {
         color,
@@ -695,6 +746,8 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
         sacrifice,
         movement,
         previousStaticEvals: newPreviousStaticEval,
+        whiteEval,
+        mateInWhite,
     }
 }
 
@@ -718,12 +771,19 @@ export async function parsePosition(stockfish: Worker, chess: Chess, depth: numb
 
     const previousStaticEvals = [staticEval]
 
+    const whiteEval = staticEval[0] === 'mate'
+        ? null
+        : staticEval[1] === undefined ? null : Number(staticEval[1]) / 100 * (color === 'w' ? 1 : -1)
+    const mateInWhite = staticEval[0] === 'mate' && staticEval[1] !== undefined ? Number(staticEval[1]) * (color === 'w' ? 1 : -1) : null
+
     return {
         fen,
         bestMove,
         bestMoveSan,
         color,
         previousStaticEvals,
+        whiteEval,
+        mateInWhite,
     }
 }
 
@@ -782,6 +842,8 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
                     color,
                     sacrifice,
                     previousStaticEvals: newPreviousStaticEvals,
+                    whiteEval,
+                    mateInWhite,
                 } = await parsePosition(stockfish, chess, depth, signal, handleAbort)
 
                 if (!newPreviousStaticEvals) return
@@ -792,7 +854,9 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
                     bestMoveSan,
                     color,
                     sacrifice,
-                    previousStaticEvals: newPreviousStaticEvals
+                    previousStaticEvals: newPreviousStaticEvals,
+                    whiteEval,
+                    mateInWhite,
                 })
 
                 previousStaticEvals = newPreviousStaticEvals

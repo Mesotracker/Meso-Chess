@@ -97,7 +97,7 @@ export default function Nav() {
                     })}
                 </div>
             </div>
-            <div ref={menuRef} style={{display: openedMenu ? '' : 'none'}} className="navTop:h-full h-fit max-h-[calc(100vh-42px)] navTop:max-h-full z-[500] p-2 bg-backgroundBoxDarker absolute navTop:left-full top-full navTop:top-0 select-none navTop:w-fit w-fit min-w-[300px] overflow-y-auto">
+            <div ref={menuRef} style={{display: openedMenu ? '' : 'none'}} className="navTop:h-full h-fit max-h-[calc(100vh-42px)] navTop:max-h-full z-[500] p-2 bg-backgroundBoxDarker absolute navTop:left-full top-full navTop:top-0 left-0 right-0 select-none navTop:w-fit w-full navTop:min-w-[300px] min-w-0 overflow-y-auto">
                 <Settings hidden={openedMenu !== 'settings'} />
             </div>
         </nav>

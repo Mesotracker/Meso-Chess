@@ -26,16 +26,19 @@ interface coronation {
 
 const HIGHLIGHT_COLORS = {
     forced: "",
-    brilliant: "var(--highlightBrilliant)",
-    great: "var(--highlightGreat)",
-    best: "var(--highlightBest)",
-    excellent: "var(--highlightExcellent)",
-    good: "var(--highlightGood)",
-    book: "var(--highlightBook)",
-    inaccuracy: "var(--highlightInaccuracy)",
-    mistake: "var(--highlightMistake)",
-    miss: "var(--highlightMiss)",
+    critical: "var(--highlightCritical)",
     blunder: "var(--highlightBlunder)",
+    mistake: "var(--highlightMistake)",
+    basic: "var(--highlightBasic)",
+    book: "var(--highlightBook)",
+    good: "var(--highlightGood)",
+    best: "var(--highlightBest)",
+    bestFork: "var(--highlightBestFork)",
+    bestPin: "var(--highlightBestPin)",
+    great: "var(--highlightGreat)",
+    genius: "var(--highlightBrilliant)",
+    tacticalBrilliant: "var(--highlightTacticalBrilliant)",
+    terminalBrilliant: "var(--highlightTerminalBrilliant)",
 }
 
 const PIECES_VALUES = {

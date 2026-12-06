@@ -1,5 +1,6 @@
 import RatingSVG from "@/components/svg/rating"
 import { moveRating } from "@/engine/stockfish"
+import { RATING_META } from "@/engine/ratings"
 
 const RATING_FORMATS_GUIDE = {
     _isA_Move: 'is a _ move',
@@ -9,18 +10,21 @@ const RATING_FORMATS_GUIDE = {
     _isA_: 'is a _',
 }
 
-const RATING_FORMATS = {
+const RATING_FORMATS: Record<moveRating, string> = {
+    critical: RATING_FORMATS_GUIDE._isA_Move,
+    blunder: RATING_FORMATS_GUIDE._isA_Move,
+    mistake: RATING_FORMATS_GUIDE._isA_Move,
+    basic: RATING_FORMATS_GUIDE._isA_Move,
     book: RATING_FORMATS_GUIDE._isA_Move,
-    forced: RATING_FORMATS_GUIDE._is_,
-    brilliant: RATING_FORMATS_GUIDE._is_,
+    good: RATING_FORMATS_GUIDE._isA_Move,
+    best: RATING_FORMATS_GUIDE._isA_Move,
+    bestFork: RATING_FORMATS_GUIDE._isA_Move,
+    bestPin: RATING_FORMATS_GUIDE._isA_Move,
     great: RATING_FORMATS_GUIDE._isA_Move,
-    best: RATING_FORMATS_GUIDE._is_,
-    excellent: RATING_FORMATS_GUIDE._is_,
-    good: RATING_FORMATS_GUIDE._is_,
-    inaccuracy: RATING_FORMATS_GUIDE._isAn_,
-    mistake: RATING_FORMATS_GUIDE._isA_,
-    miss: RATING_FORMATS_GUIDE._isA_,
-    blunder: RATING_FORMATS_GUIDE._isA_,
+    genius: RATING_FORMATS_GUIDE._isA_Move,
+    tacticalBrilliant: RATING_FORMATS_GUIDE._isA_Move,
+    terminalBrilliant: RATING_FORMATS_GUIDE._isA_Move,
+    forced: RATING_FORMATS_GUIDE._is_,
 }
 
 export function FormatEval(props: {evaluation: string[], white: boolean, smaller?: boolean, best?: boolean}) {
@@ -53,16 +57,16 @@ export default function Comments(props: { comment?: string, rating?: moveRating,
 
     if (!comment || !rating || !moveSan) {
         return (
-            <div className="bg-white w-[85%] rounded-borderExtraRoundness p-4 font-bold text-lg text-foregroundBlack" dangerouslySetInnerHTML={{ __html: overallGameComment }} />
+            <div className="bg-white w-[85%] rounded-borderExtraRoundness p-4 font-bold text-base vertical:text-lg text-foregroundBlack" dangerouslySetInnerHTML={{ __html: overallGameComment }} />
         )
     }
 
     return (
-        <div style={{backgroundColor: "#ffffff"}} className="h-44 w-[85%] p-4 rounded-borderExtraRoundness text-foregroundBlack text-lg font-bold flex flex-col gap-1">
+        <div style={{backgroundColor: "#ffffff"}} className="min-h-44 h-auto w-[85%] p-4 rounded-borderExtraRoundness text-foregroundBlack text-base vertical:text-lg font-bold flex flex-col gap-1">
             <div className="flex flex-row justify-between items-center">
                 <div className="flex flex-row items-center gap-2">
                     <RatingSVG draggable rating={rating} size={32} />
-                    <span>{moveSan} {RATING_FORMATS[rating].replace('_', rating)}</span>
+                    <span>{moveSan} {RATING_FORMATS[rating].replace('_', RATING_META[rating].label.toLowerCase())}</span>
                 </div>
                 <FormatEval evaluation={evaluation} white={white} />
             </div>

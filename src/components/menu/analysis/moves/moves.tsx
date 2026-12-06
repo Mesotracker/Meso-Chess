@@ -6,29 +6,23 @@ import { WHITE } from "chess.js"
 import GameChart from "../gameChart"
 import RatingSVG from "@/components/svg/rating"
 import { getMoves } from "@/components/game/game"
+import { RATING_META, RATING_ORDER } from "@/engine/ratings"
 
-export const RATING_TEXT_COLORS = {
-    forced: "",
-    brilliant: "text-highlightBrilliant",
-    great: "text-highlightGreat",
-    best: "text-highlightBest",
-    excellent: "text-highlightExcellent",
-    good: "text-highlightGood",
-    book: "text-highlightBook",
-    inaccuracy: "text-highlightInaccuracy",
-    mistake: "text-highlightMistake",
-    miss: "text-highlightMiss",
-    blunder: "text-highlightBlunder",
-}
+export const RATING_TEXT_COLORS = RATING_ORDER.reduce((colors, rating) => {
+    colors[rating] = RATING_META[rating].textClass
+    return colors
+}, {} as Record<moveRating, string>)
 
 function getRating(moveNumber: number, rating: moveRating | undefined, prevRating: moveRating | undefined, nextRating: moveRating | undefined, lastBookMove: number): { rating: moveRating, textClass: string } | undefined {
     if (!rating) return
 
     if (moveNumber === lastBookMove) return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
-    if (rating === 'best' && prevRating === 'inaccuracy') return { rating, textClass: RATING_TEXT_COLORS[rating] }
+    if (rating === 'best' && prevRating === 'basic') return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
-    if (rating === 'blunder' || rating === 'mistake' || rating === 'miss' || rating === 'great' || rating === 'brilliant') return { rating, textClass: RATING_TEXT_COLORS[rating] }
+    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'bestFork', 'bestPin']
+
+    if (importantRatings.includes(rating)) return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
     return
 }

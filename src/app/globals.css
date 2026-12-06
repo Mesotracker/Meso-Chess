@@ -45,15 +45,22 @@
   --whiteBoard: #ebecd0;
 
   --highlightBrilliant: #26c2a3;
+  --highlightGenius: #26c2a3;
   --highlightGreat: #749bbf;
   --highlightBest: #81b64c;
   --highlightExcellent: #81b64c;
-  --highlightGood: #95b776;
+  --highlightGood: #81b64c;
+  --highlightBasic: #6e6e6e;
   --highlightBook: #d5a47d;
   --highlightInaccuracy: #f7c631;
-  --highlightMistake: #ffa459;
-  --highlightMiss: #ff7769;
+  --highlightMistake: #ee6b55;
+  --highlightMiss: #ee6b55;
   --highlightBlunder: #fa412d;
+  --highlightCritical: #d21fd2;
+  --highlightTacticalBrilliant: #c4a7f5;
+  --highlightTerminalBrilliant: #e8b53b;
+  --highlightBestFork: #ff8fb1;
+  --highlightBestPin: #ff8fb1;
 
   --normalArrow: #ffaa00;
   --bestArrow: #9fcf3f;

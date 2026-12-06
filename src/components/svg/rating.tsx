@@ -1,7 +1,7 @@
 import { moveRating } from "@/engine/stockfish";
 import { Dataset, getPropsDataset } from "./piece";
 
-function Brilliant({ size }: { size: number }) {
+function Brilliant({ size, fill = "#04b8ad" }: { size: number, fill?: string }) {
     return (
         <svg
             width={size}
@@ -14,7 +14,7 @@ function Brilliant({ size }: { size: number }) {
             <g id="layer1">
             <ellipse
                 style={{
-                fill: "#04b8ad",
+                fill,
                 fillOpacity: 1,
                 stroke: "none",
                 strokeWidth: 0.999462,
@@ -262,7 +262,7 @@ function Great({ size }: { size: number }) {
     )
 }
 
-function Best({ size }: { size: number }) {
+function Best({ size, fill = "#96bc4b" }: { size: number, fill?: string }) {
     return (
         <svg
             width={size}
@@ -275,7 +275,7 @@ function Best({ size }: { size: number }) {
             <g id="layer1">
             <circle
                 style={{
-                fill: "#96bc4b",
+                fill,
                 fillOpacity: 1,
                 stroke: "none",
                 strokeWidth: 1.00135,
@@ -425,64 +425,6 @@ function Excellent({ size }: { size: number }) {
     )
 }
 
-function Good({ size }: { size: number }) {
-    return (
-        <svg
-            width={size}
-            height={size}
-            viewBox="0 0 120 120"
-            id="svg5"
-            xmlns="http://www.w3.org/2000/svg"
-        >
-            <defs id="defs2" />
-            <g id="layer1">
-            <circle
-                style={{
-                fill: "#95af8a",
-                fillOpacity: 1,
-                stroke: "none",
-                strokeWidth: 1.00135,
-                }}
-                id="path111"
-                cx={60}
-                cy={60}
-                r={60}
-            />
-            </g>
-            <g id="layer3">
-            <path
-                style={{
-                fill: "#ffffff",
-                fillOpacity: 0,
-                stroke: "#000000",
-                strokeWidth: 4.8378,
-                strokeLinejoin: "round",
-                strokeDasharray: "none",
-                strokeOpacity: 0.4,
-                }}
-                d="M 31.204526,57.722584 48.905704,76.466308 89.252302,38.363832 96.994586,46.562114 48.449706,92.406873 23.006245,65.464867 Z"
-                id="path32391-3"
-            />
-            </g>
-            <g id="layer2">
-            <path
-                style={{
-                fill: "#ffffff",
-                fillOpacity: 1,
-                stroke: "#ffffff",
-                strokeWidth: 4.83869,
-                strokeLinejoin: "round",
-                strokeDasharray: "none",
-                strokeOpacity: 1,
-                }}
-                d="M 31.204026,54.135255 48.905204,72.878979 89.251802,34.776503 96.994086,42.974785 48.449206,88.819544 23.005745,61.877538 Z"
-                id="path32391"
-            />
-            </g>
-        </svg>
-    )
-}
-
 function Book({ size }: { size: number }) {
     return (
         <svg
@@ -567,299 +509,6 @@ function Book({ size }: { size: number }) {
                 d="m 95.434569,27.793565 c -16.42227,-0.803673 -26.931353,1.545309 -31.897275,6.849663 v 54.681048 c 7.025785,-3.864283 16.630827,-6.597879 31.897275,-6.849667 z"
                 id="path6305-6"
                 />
-            </g>
-            </g>
-        </svg>
-    )
-}
-
-function Inaccuracy({ size }: { size: number }) {
-    return (
-        <svg
-            width={size}
-            height={size}
-            viewBox="0 0 120 120"
-            id="svg5"
-            xmlSpace="preserve"
-            xmlns="http://www.w3.org/2000/svg"
-        >
-            <defs id="defs2" />
-            <g
-            id="layer1"
-            style={{
-                display: "inline",
-            }}
-            >
-            <ellipse
-                style={{
-                fill: "#f7c045",
-                fillOpacity: 1,
-                stroke: "none",
-                strokeWidth: 0.999462,
-                }}
-                id="path111"
-                cx={60}
-                cy={59.773922}
-                rx={60}
-                ry={59.773922}
-            />
-            </g>
-            <g id="layer3" transform="matrix(1.0629456,0,0,1,-2.2030973,-5)">
-            <g id="layer4" transform="matrix(0.94078192,0,0,1,2.0726341,5)">
-                <g
-                aria-label="?"
-                id="text78741"
-                style={{
-                    fontSize: "89.1793px",
-                    fontFamily: "'DejaVu Sans Mono'",
-                    fill: "#ffffff",
-                    stroke: "#ffffff",
-                    strokeWidth: 4.77487,
-                    strokeLinejoin: "round",
-                    strokeOpacity: 0.952941,
-                }}
-                transform="matrix(0.93350948,0,0,0.93350948,5.6864311,1.662263)"
-                >
-                <path
-                    d="m 32.721105,70.75057 c 0,-2.972643 0.624255,-5.469664 1.872766,-7.491061 1.24851,-2.021398 3.388813,-4.131975 6.420909,-6.331731 2.675379,-1.902491 4.57787,-3.537445 5.707475,-4.904861 1.189057,-1.426869 1.783586,-3.091549 1.783586,-4.994041 0,-1.902491 -0.713434,-3.32936 -2.140303,-4.280606 -1.367416,-1.010699 -3.299634,-1.516048 -5.796654,-1.516048 -2.497021,0 -4.964315,0.386444 -7.401882,1.159331 -2.437567,0.772887 -4.934588,1.813312 -7.491061,3.121275 l -4.726503,-9.542185 c 2.913191,-1.605227 6.064193,-2.91319 9.453006,-3.923889 3.388813,-1.010699 7.104617,-1.516048 11.147412,-1.516048 6.183098,0 10.969054,1.486322 14.357867,4.458965 3.448266,2.972643 5.172399,6.7479 5.172399,11.325771 0,2.437567 -0.386444,4.548144 -1.159331,6.33173 -0.772887,1.783586 -1.932218,3.448266 -3.477992,4.994041 -1.545775,1.486321 -3.477993,3.091549 -5.796655,4.815682 -1.724133,1.24851 -3.061822,2.318662 -4.013068,3.210455 -0.951246,0.891793 -1.605228,1.753859 -1.961945,2.586199 -0.297264,0.83234 -0.445896,1.872765 -0.445896,3.121276 v 2.586199 h -11.50413 z"
-                    style={{
-                    fontWeight: "bold",
-                    fontFamily: "'Droid Sans Fallback'",
-                    display: "inline",
-                    fill: "none",
-                    stroke: "#000000",
-                    strokeWidth: 4.77446,
-                    strokeDasharray: "none",
-                    strokeOpacity: 0.4,
-                    }}
-                    id="path90676"
-                />
-                <rect
-                    style={{
-                    fill: "#000000",
-                    fillOpacity: 0.4,
-                    stroke: "none",
-                    strokeWidth: 5.27349,
-                    }}
-                    id="rect17417-0"
-                    width={17.07983}
-                    height={16.068396}
-                    x={30.152634}
-                    y={84.453064}
-                    rx={1.7079831}
-                    ry={1.6068397}
-                />
-                <rect
-                    style={{
-                    fill: "#ffffff",
-                    fillOpacity: 1,
-                    stroke: "none",
-                    strokeWidth: 5.27349,
-                    }}
-                    id="rect17423-8"
-                    width={17.07983}
-                    height={16.068396}
-                    x={30.152634}
-                    y={81.239388}
-                    rx={1.7079831}
-                    ry={1.6068397}
-                />
-                <path
-                    d="m 32.721105,67.607299 c 0,-2.972643 0.624255,-5.469664 1.872766,-7.491061 1.24851,-2.021398 3.388813,-4.131975 6.420909,-6.331731 2.675379,-1.902491 4.57787,-3.537445 5.707475,-4.904861 1.189057,-1.426869 1.783586,-3.091549 1.783586,-4.994041 0,-1.902491 -0.713434,-3.32936 -2.140303,-4.280606 -1.367416,-1.010699 -3.299634,-1.516048 -5.796654,-1.516048 -2.497021,0 -4.964315,0.386444 -7.401882,1.159331 -2.437567,0.772887 -4.934588,1.813312 -7.491061,3.121275 l -4.726503,-9.542185 c 2.913191,-1.605227 6.064193,-2.91319 9.453006,-3.923889 3.388813,-1.010699 7.104617,-1.516048 11.147412,-1.516048 6.183098,0 10.969054,1.486322 14.357867,4.458965 3.448266,2.972643 5.172399,6.7479 5.172399,11.325771 0,2.437567 -0.386444,4.548144 -1.159331,6.33173 -0.772887,1.783586 -1.932218,3.448266 -3.477992,4.994041 -1.545775,1.486321 -3.477993,3.091549 -5.796655,4.815682 -1.724133,1.24851 -3.061822,2.318662 -4.013068,3.210455 -0.951246,0.891793 -1.605228,1.753859 -1.961945,2.586199 -0.297264,0.83234 -0.445896,1.872765 -0.445896,3.121276 v 2.586199 h -11.50413 z"
-                    style={{
-                    fontWeight: "bold",
-                    fontFamily: "'Droid Sans Fallback'",
-                    display: "inline",
-                    fill: "#ffffff",
-                    fillOpacity: 1,
-                    stroke: "#ffffff",
-                    strokeWidth: 4.77446,
-                    strokeDasharray: "none",
-                    strokeOpacity: 1,
-                    }}
-                    id="path90788"
-                />
-                </g>
-            </g>
-            <g id="g17427" transform="translate(30.105023)">
-                <g
-                id="g17421"
-                style={{
-                    fill: "#000000",
-                    fillOpacity: 0.4,
-                }}
-                transform="translate(0,3)"
-                >
-                <rect
-                    style={{
-                    fill: "#000000",
-                    fillOpacity: 0.4,
-                    stroke: "none",
-                    }}
-                    id="rect17417"
-                    width={15}
-                    height={15}
-                    x={39.749226}
-                    y={82.5}
-                    rx={1.5}
-                    ry={1.5}
-                />
-                <path
-                    style={{
-                    fill: "#000000",
-                    fillOpacity: 0.4,
-                    stroke: "none",
-                    strokeWidth: 0,
-                    strokeLinecap: "butt",
-                    strokeLinejoin: "bevel",
-                    strokeDasharray: "none",
-                    strokeOpacity: 1,
-                    }}
-                    d="m 41.216268,75 h 12 a 1.5337037,1.5337037 135.63652 0 0 1.533325,-1.49963 l 0.93335,-42.00074 A 1.467037,1.467037 45.636515 0 0 54.216268,30 h -14 a 1.467037,1.467037 134.36348 0 0 -1.466675,1.49963 l 0.93335,42.00074 A 1.5337037,1.5337037 44.363485 0 0 41.216268,75 Z"
-                    id="path17419"
-                />
-                </g>
-                <rect
-                style={{
-                    fill: "#ffffff",
-                    fillOpacity: 1,
-                    stroke: "none",
-                }}
-                id="rect17423"
-                width={15}
-                height={15}
-                x={39.749226}
-                y={82.5}
-                rx={1.5}
-                ry={1.5}
-                />
-                <path
-                style={{
-                    fill: "#ffffff",
-                    fillOpacity: 1,
-                    stroke: "none",
-                    strokeWidth: 0,
-                    strokeLinecap: "butt",
-                    strokeLinejoin: "bevel",
-                    strokeDasharray: "none",
-                    strokeOpacity: 1,
-                }}
-                d="m 41.216268,75 h 12 a 1.5337037,1.5337037 135.63652 0 0 1.533325,-1.49963 l 0.93335,-42.00074 A 1.467037,1.467037 45.636515 0 0 54.216268,30 h -14 a 1.467037,1.467037 134.36348 0 0 -1.466675,1.49963 l 0.93335,42.00074 A 1.5337037,1.5337037 44.363485 0 0 41.216268,75 Z"
-                id="path17425"
-                />
-            </g>
-            </g>
-        </svg>
-    )
-}
-
-function Mistake({ size }: { size: number }) {
-    return (
-        <svg
-            width={size}
-            height={size}
-            viewBox="0 0 120 120"
-            id="svg5"
-            xmlSpace="preserve"
-            xmlns="http://www.w3.org/2000/svg"
-        >
-            <defs id="defs2" />
-            <g
-            id="layer1"
-            style={{
-                display: "inline",
-            }}
-            >
-            <ellipse
-                style={{
-                fill: "#e58f2a",
-                fillOpacity: 1,
-                stroke: "none",
-                strokeWidth: 0.999462,
-                }}
-                id="path111"
-                cx={60}
-                cy={59.773922}
-                rx={60}
-                ry={59.773922}
-            />
-            </g>
-            <g id="layer3" transform="matrix(1.0629456,0,0,1,-2.2030973,-5)">
-            <g id="layer4" transform="matrix(0.94078192,0,0,1,2.0726341,5)">
-                <g
-                aria-label="?"
-                id="text78741"
-                style={{
-                    fontSize: "89.1793px",
-                    fontFamily: "'DejaVu Sans Mono'",
-                    fill: "#ffffff",
-                    stroke: "#ffffff",
-                    strokeWidth: 4.77487,
-                    strokeLinejoin: "round",
-                    strokeOpacity: 0.952941,
-                }}
-                transform="matrix(0.99309791,0,0,0.99309791,19.268334,-2.3276514)"
-                >
-                <path
-                    d="m 32.721105,70.75057 c 0,-2.972643 0.624255,-5.469664 1.872766,-7.491061 1.24851,-2.021398 3.388813,-4.131975 6.420909,-6.331731 2.675379,-1.902491 4.57787,-3.537445 5.707475,-4.904861 1.189057,-1.426869 1.783586,-3.091549 1.783586,-4.994041 0,-1.902491 -0.713434,-3.32936 -2.140303,-4.280606 -1.367416,-1.010699 -3.299634,-1.516048 -5.796654,-1.516048 -2.497021,0 -4.964315,0.386444 -7.401882,1.159331 -2.437567,0.772887 -4.934588,1.813312 -7.491061,3.121275 l -4.726503,-9.542185 c 2.913191,-1.605227 6.064193,-2.91319 9.453006,-3.923889 3.388813,-1.010699 7.104617,-1.516048 11.147412,-1.516048 6.183098,0 10.969054,1.486322 14.357867,4.458965 3.448266,2.972643 5.172399,6.7479 5.172399,11.325771 0,2.437567 -0.386444,4.548144 -1.159331,6.33173 -0.772887,1.783586 -1.932218,3.448266 -3.477992,4.994041 -1.545775,1.486321 -3.477993,3.091549 -5.796655,4.815682 -1.724133,1.24851 -3.061822,2.318662 -4.013068,3.210455 -0.951246,0.891793 -1.605228,1.753859 -1.961945,2.586199 -0.297264,0.83234 -0.445896,1.872765 -0.445896,3.121276 v 2.586199 h -11.50413 z"
-                    style={{
-                    fontWeight: "bold",
-                    fontFamily: "'Droid Sans Fallback'",
-                    display: "inline",
-                    fill: "none",
-                    stroke: "#000000",
-                    strokeWidth: 4.77446,
-                    strokeDasharray: "none",
-                    strokeOpacity: 0.4,
-                    }}
-                    id="path90676"
-                />
-                <rect
-                    style={{
-                    fill: "#000000",
-                    fillOpacity: 0.4,
-                    stroke: "none",
-                    strokeWidth: 5.27349,
-                    }}
-                    id="rect17417-0"
-                    width={17.07983}
-                    height={16.068396}
-                    x={30.152634}
-                    y={84.453064}
-                    rx={1.7079831}
-                    ry={1.6068397}
-                />
-                <rect
-                    style={{
-                    fill: "#ffffff",
-                    fillOpacity: 1,
-                    stroke: "none",
-                    strokeWidth: 5.27349,
-                    }}
-                    id="rect17423-8"
-                    width={17.07983}
-                    height={16.068396}
-                    x={30.152634}
-                    y={81.239388}
-                    rx={1.7079831}
-                    ry={1.6068397}
-                />
-                <path
-                    d="m 32.721105,67.607299 c 0,-2.972643 0.624255,-5.469664 1.872766,-7.491061 1.24851,-2.021398 3.388813,-4.131975 6.420909,-6.331731 2.675379,-1.902491 4.57787,-3.537445 5.707475,-4.904861 1.189057,-1.426869 1.783586,-3.091549 1.783586,-4.994041 0,-1.902491 -0.713434,-3.32936 -2.140303,-4.280606 -1.367416,-1.010699 -3.299634,-1.516048 -5.796654,-1.516048 -2.497021,0 -4.964315,0.386444 -7.401882,1.159331 -2.437567,0.772887 -4.934588,1.813312 -7.491061,3.121275 l -4.726503,-9.542185 c 2.913191,-1.605227 6.064193,-2.91319 9.453006,-3.923889 3.388813,-1.010699 7.104617,-1.516048 11.147412,-1.516048 6.183098,0 10.969054,1.486322 14.357867,4.458965 3.448266,2.972643 5.172399,6.7479 5.172399,11.325771 0,2.437567 -0.386444,4.548144 -1.159331,6.33173 -0.772887,1.783586 -1.932218,3.448266 -3.477992,4.994041 -1.545775,1.486321 -3.477993,3.091549 -5.796655,4.815682 -1.724133,1.24851 -3.061822,2.318662 -4.013068,3.210455 -0.951246,0.891793 -1.605228,1.753859 -1.961945,2.586199 -0.297264,0.83234 -0.445896,1.872765 -0.445896,3.121276 v 2.586199 h -11.50413 z"
-                    style={{
-                    fontWeight: "bold",
-                    fontFamily: "'Droid Sans Fallback'",
-                    display: "inline",
-                    fill: "#ffffff",
-                    fillOpacity: 1,
-                    stroke: "#ffffff",
-                    strokeWidth: 4.77446,
-                    strokeDasharray: "none",
-                    strokeOpacity: 1,
-                    }}
-                    id="path90788"
-                />
-                </g>
             </g>
             </g>
         </svg>
@@ -1269,6 +918,29 @@ function Forced({ size }: { size: number }) {
     )
 }
 
+function Basic({ size }: { size: number }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+            <ellipse style={{ fill: "#6e6e6e", fillOpacity: 1 }} cx={60} cy={59.773922} rx={60} ry={59.773922} />
+            <rect style={{ fill: "#ffffff", fillOpacity: 1 }} x={24} y={52} width={72} height={16} rx={8} ry={8} />
+        </svg>
+    )
+}
+
+function Critical({ size }: { size: number }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+            <ellipse style={{ fill: "#d21fd2", fillOpacity: 1 }} cx={60} cy={59.773922} rx={60} ry={59.773922} />
+            {[0, 1, 2].map(i => (
+                <g key={i} transform={`translate(${i * 18}, 0)`} style={{ fill: "#000000" }}>
+                    <rect x={36} y={32} width={8} height={34} rx={4} ry={4} />
+                    <circle cx={40} cy={80} r={5} />
+                </g>
+            ))}
+        </svg>
+    )
+}
+
 export default function RatingSVG({ rating, size, dataset, draggable, className, style, title }: { rating: moveRating, size: number, dataset?: Dataset, draggable?: boolean, className?: string, style?: React.CSSProperties, title?: string }) {
     const propsDataset = getPropsDataset(dataset ?? {})
     const ratingProps = {size}
@@ -1277,26 +949,31 @@ export default function RatingSVG({ rating, size, dataset, draggable, className,
         <div title={title} draggable={draggable} {...propsDataset} className={className} style={style}>
             {(() => {
                 switch (rating) {
-                    case 'brilliant':
-                        return <Brilliant {...ratingProps} />
-                    case 'great':
-                        return <Great {...ratingProps} />
-                    case 'best':
-                        return <Best {...ratingProps} />
-                    case 'excellent':
-                        return <Excellent {...ratingProps} />
-                    case 'good':
-                        return <Good {...ratingProps} />
-                    case 'book':
-                        return <Book {...ratingProps} />
-                    case 'inaccuracy':
-                        return <Inaccuracy {...ratingProps} />
-                    case 'mistake':
-                        return <Mistake {...ratingProps} />
-                    case 'miss':
-                        return <Miss {...ratingProps} />
+                    case 'critical':
+                        return <Critical {...ratingProps} />
                     case 'blunder':
                         return <Blunder {...ratingProps} />
+                    case 'mistake':
+                        return <Miss {...ratingProps} />
+                    case 'basic':
+                        return <Basic {...ratingProps} />
+                    case 'book':
+                        return <Book {...ratingProps} />
+                    case 'good':
+                        return <Excellent {...ratingProps} />
+                    case 'best':
+                        return <Best {...ratingProps} />
+                    case 'bestFork':
+                    case 'bestPin':
+                        return <Best fill="#ff8fb1" {...ratingProps} />
+                    case 'great':
+                        return <Great {...ratingProps} />
+                    case 'genius':
+                        return <Brilliant {...ratingProps} />
+                    case 'tacticalBrilliant':
+                        return <Brilliant fill="#c4a7f5" {...ratingProps} />
+                    case 'terminalBrilliant':
+                        return <Brilliant fill="#e8b53b" {...ratingProps} />
                     case 'forced':
                         return <Forced {...ratingProps} />
                 }

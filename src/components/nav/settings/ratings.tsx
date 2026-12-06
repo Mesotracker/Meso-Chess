@@ -1,13 +1,12 @@
-import { capitalizeFirst } from "@/components/menu/analyze/selectChessCom"
 import { ConfigContext, defaultUsedRatings, usedRatings } from "@/context/config"
 import { useContext, useEffect } from "react"
 import { boardThemes } from "./themes"
 import { QUEEN, WHITE } from "chess.js"
 import PieceSVG from "@/components/svg/piece"
-import { moveRating } from "@/engine/stockfish"
+import { RATING_META, RATING_ORDER } from "@/engine/ratings"
 import RatingSVG from "@/components/svg/rating"
 
-const ratings: moveRating[] = [
+const OLD_RATINGS = [
     "brilliant",
     "great",
     "best",
@@ -19,34 +18,62 @@ const ratings: moveRating[] = [
     "miss",
     "blunder",
     "forced",
-]
+] as const
 
 function serializeRatings(usedRatings: usedRatings) {
-    const serializedRatings: (0|1)[] = []
-    for (const rating of ratings) {
-        if (usedRatings[rating as keyof typeof usedRatings]) serializedRatings.push(1)
-        else serializedRatings.push(0)
-    }
-    return serializedRatings.join('')
+    return RATING_ORDER.map(rating => usedRatings[rating] ? 1 : 0).join('')
 }
 
-function unserializeRatings(serializedUsedRatings: string) {
-    const unserializedRatings: usedRatings = {...defaultUsedRatings}
-    const serializedRatings = serializedUsedRatings.split('').map(Number)
-    if (serializedRatings.length !== ratings.length) throw new Error('Invalid serialized ratings')
+function migrateOldRatings(serialized: string) {
+    const values = serialized.split('').map(Number)
+    const old: Record<typeof OLD_RATINGS[number], boolean> = {} as Record<typeof OLD_RATINGS[number], boolean>
 
-    for (const [i, rating] of ratings.entries()) {
-        if (isNaN(serializedRatings[i])) throw new Error('Invalid serialized ratings')
+    OLD_RATINGS.forEach((rating, i) => {
+        old[rating] = values[i] === 1
+    })
 
-        if (serializedRatings[i]) unserializedRatings[rating as keyof typeof unserializedRatings] = true
-        else unserializedRatings[rating as keyof typeof unserializedRatings] = false
+    return {
+        ...defaultUsedRatings,
+        critical: true,
+        blunder: old.blunder,
+        mistake: old.mistake || old.miss,
+        basic: old.good || old.inaccuracy,
+        book: old.book,
+        good: old.excellent,
+        best: old.best,
+        bestFork: old.best,
+        bestPin: old.best,
+        great: old.great,
+        genius: old.brilliant,
+        tacticalBrilliant: old.brilliant,
+        terminalBrilliant: old.brilliant,
+        forced: old.forced,
     }
-    return unserializedRatings
+}
+
+function unserializeRatings(serialized: string) {
+    const values = serialized.split('').map(Number)
+
+    if (values.length === RATING_ORDER.length && values.every(value => !isNaN(value))) {
+        const unserialized: usedRatings = { ...defaultUsedRatings }
+
+        RATING_ORDER.forEach((rating, i) => {
+            unserialized[rating] = values[i] === 1
+        })
+
+        return unserialized
+    }
+
+    if (values.length === OLD_RATINGS.length && values.every(value => !isNaN(value))) {
+        return migrateOldRatings(serialized)
+    }
+
+    throw new Error('Invalid serialized ratings')
 }
 
 export default function Ratings() {
     const configContext = useContext(ConfigContext)
-    
+
     const [usedRatings, setUsedRatings] = configContext.usedRatings
     const [boardTheme] = configContext.boardTheme
     const [highlightByRating, setHighlightByRating] = configContext.highlightByRating
@@ -57,6 +84,7 @@ export default function Ratings() {
         try {
             const usedRatings = unserializeRatings(serializedUsedRatings)
             setUsedRatings(usedRatings)
+            localStorage.setItem('usedRatings', serializeRatings(usedRatings))
         } catch {
             localStorage.setItem('usedRatings', serializeRatings(defaultUsedRatings))
             setUsedRatings(defaultUsedRatings)
@@ -110,23 +138,23 @@ export default function Ratings() {
                 <span className="font-bold text-lg">Highlight by rating</span>
                 <div style={{backgroundColor: "var(--foreground)", display: highlightByRating ? '' : 'none'}} className="w-3 h-3 rounded-full absolute right-3" />
             </button>
-            {ratings.map((rating, i) => {
-                const color = rating === 'forced' ? 'var(--highlightGood)' : `var(--highlight${capitalizeFirst(rating)})`
+            {RATING_ORDER.map(rating => {
+                const meta = RATING_META[rating]
 
                 function toggleRating() {
                     const newUsedRatings = {
                         ...usedRatings,
-                        [rating]: !usedRatings[rating as keyof typeof usedRatings]
+                        [rating]: !usedRatings[rating]
                     }
                     setUsedRatings(newUsedRatings)
                     localStorage.setItem('usedRatings', serializeRatings(newUsedRatings))
                 }
 
                 return (
-                    <button onClick={toggleRating} type="button" key={i} className="flex flex-row gap-2 items-center hover:text-foregroundHighlighted hover:bg-black transition-colors w-full relative p-2">
+                    <button onClick={toggleRating} type="button" key={rating} className="flex flex-row gap-2 items-center hover:text-foregroundHighlighted hover:bg-black transition-colors w-full relative p-2">
                         <RatingSVG rating={rating} size={35} className="w-[40px] h-[40px] flex justify-center items-center" />
-                        <span className="font-bold text-lg">{capitalizeFirst(rating)}</span>
-                        <div style={{backgroundColor: color, display: usedRatings[rating as keyof typeof usedRatings] ? '' : 'none'}} className="w-3 h-3 rounded-full absolute right-3" />
+                        <span className="font-bold text-lg">{meta.label}</span>
+                        <div style={{backgroundColor: `var(${meta.cssVar})`, display: usedRatings[rating] ? '' : 'none'}} className="w-3 h-3 rounded-full absolute right-3" />
                     </button>
                 )
             })}
