@@ -162,7 +162,7 @@ export default function Game() {
         const stockfish = engineWorkerRef.current
 
         const threads = navigator.hardwareConcurrency ?? 1
-        const hash = Math.floor(getAproxMemory() / 4)
+        const hash = Math.min(256, Math.floor(getAproxMemory() / 8))
 
         const errorTimeout = setTimeout(() => pushPageError(setErrors, 'The browser is having some troubles loading Stockfish', "If the app doesn't work properly try restarting the browser."), 15000);
         (async () => {

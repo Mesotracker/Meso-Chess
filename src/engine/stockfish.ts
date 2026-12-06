@@ -365,6 +365,9 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
 
     const isNotMateRelated = staticEval[0] !== 'mate' && previousStaticEvals[0][0] !== 'mate'
 
+    // checkmate - delivering mate is always the best move
+    if (staticEval[0] === 'mate' && staticEval[1] === undefined) return { moveRating: 'best', comment: COMMENTS.mate[commentNumber] }
+
     // book
     const openingName = openings[fen]
     if (openingName) return { moveRating: 'book', comment: openingName }

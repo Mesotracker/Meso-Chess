@@ -16,10 +16,14 @@ export const FORMATS: format[] = [
 type type = [string, string, number]
 
 export const TYPES: type[] = [
-    ["Quick", `${process.env.NEXT_PUBLIC_BASE_PATH}/images/quick.svg`, 15],
-    ["Basic", `${process.env.NEXT_PUBLIC_BASE_PATH}/images/standard.svg`, 18],
-    ["Deep", `${process.env.NEXT_PUBLIC_BASE_PATH}/images/deep.svg`, 21],
+    ["Quick", `${process.env.NEXT_PUBLIC_BASE_PATH}/images/quick.svg`, 12],
+    ["Basic", `${process.env.NEXT_PUBLIC_BASE_PATH}/images/standard.svg`, 15],
+    ["Deep", `${process.env.NEXT_PUBLIC_BASE_PATH}/images/deep.svg`, 18],
 ]
+
+const DEPTH_VERSION = '2'
+const DEFAULT_DEPTH = 15
+const DEPTH_MIGRATION: Record<string, number> = { '15': 12, '18': 15, '21': 18 }
 
 export default function Form(props: { setData: (data: Data) => void, selectGame: (username: string, platform: platform ) => void, depth: [number, (depth: number) => void], selected: [number, (selected: number) => void] }) {
     const { setData, selectGame } = props
@@ -36,15 +40,30 @@ export default function Form(props: { setData: (data: Data) => void, selectGame:
 
     useEffect(() => {
         const previousDepth = localStorage.getItem('depth')
-        if (!previousDepth) return
+        const depthVersion = localStorage.getItem('depthVersion')
+
+        if (!previousDepth) {
+            setDepth(DEFAULT_DEPTH)
+            localStorage.setItem('depth', String(DEFAULT_DEPTH))
+            localStorage.setItem('depthVersion', DEPTH_VERSION)
+            return
+        }
+
+        if (depthVersion !== DEPTH_VERSION) {
+            const migratedDepth = DEPTH_MIGRATION[previousDepth] ?? DEFAULT_DEPTH
+            setDepth(migratedDepth)
+            localStorage.setItem('depth', String(migratedDepth))
+            localStorage.setItem('depthVersion', DEPTH_VERSION)
+            return
+        }
 
         const previousDepthNumber = Number(previousDepth)
 
         if (TYPES.some(type => type[2] === previousDepthNumber)) {
             setDepth(previousDepthNumber)
         } else {
-            setDepth(18)
-            localStorage.setItem('depth', String(18))
+            setDepth(DEFAULT_DEPTH)
+            localStorage.setItem('depth', String(DEFAULT_DEPTH))
         }
     }, [])
 
@@ -117,6 +136,7 @@ export default function Form(props: { setData: (data: Data) => void, selectGame:
         setDepth(depth)
 
         localStorage.setItem('depth', String(depth))
+        localStorage.setItem('depthVersion', DEPTH_VERSION)
     }
 
     function handleKeyDown(e: React.KeyboardEvent) {
