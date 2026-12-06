@@ -29,11 +29,15 @@ export interface AccuracyModel {
     rated: { w: number, b: number },
 }
 
-const PHASE_MIN_MOVES = 3
+export const MIN_RATED_MOVES = 3
 const MIN_BLOCK_SIZE = 3
 const MAX_BLOCK_SIZE = 10
 const MAX_SERIES_POINTS = 12
 const SMOOTHING = 0.4
+const ACCURACY_SCALE = 103.1668
+const ACCURACY_DECAY = 0.04354
+const ACCURACY_OFFSET = 3.1669
+const MISSED_MATE_ACCURACY_CAP = 55
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), max)
@@ -64,22 +68,44 @@ export function evalToWhiteWinProbability(move: AccuracyMove): number | null {
     return 1 / (1 + Math.pow(10, -clampedEval / 4))
 }
 
+function winProbabilityForMover(move: AccuracyMove, mover: 'w' | 'b') {
+    const whiteProbability = evalToWhiteWinProbability(move)
+    if (whiteProbability === null) return null
+
+    return mover === 'w' ? whiteProbability : 1 - whiteProbability
+}
+
+function mateForMover(move: AccuracyMove, mover: 'w' | 'b') {
+    if (move.mateInWhite === undefined || move.mateInWhite === null) return null
+
+    return mover === 'w' ? move.mateInWhite : -move.mateInWhite
+}
+
 export function getMoveAccuracy(previousMove: AccuracyMove, currentMove: AccuracyMove) {
     if (!currentMove.moveRating || currentMove.moveRating === 'book' || currentMove.moveRating === 'forced') return null
 
-    const winProbabilityBefore = evalToWhiteWinProbability(previousMove)
-    const winProbabilityAfter = evalToWhiteWinProbability(currentMove)
-    if (winProbabilityBefore === null || winProbabilityAfter === null) return null
-
     const mover = invert(currentMove.color)
-    const moverBefore = mover === 'w' ? winProbabilityBefore : 1 - winProbabilityBefore
-    const moverAfter = mover === 'w' ? winProbabilityAfter : 1 - winProbabilityAfter
+    const moverBefore = winProbabilityForMover(previousMove, mover)
+    const moverAfter = winProbabilityForMover(currentMove, mover)
+    if (moverBefore === null || moverAfter === null) return null
 
-    const loss = Math.max(0, moverBefore - moverAfter)
+    // Lichess-style accuracy curve: a 10% win-probability drop is already a
+    // significant error, so the loss is measured in percentage points and
+    // decays exponentially instead of being subtracted linearly.
+    const winProbabilityDrop = Math.max(0, moverBefore - moverAfter) * 100
+    let accuracy = ACCURACY_SCALE * Math.exp(-ACCURACY_DECAY * winProbabilityDrop) - ACCURACY_OFFSET
+
+    // A missed forced mate often looks harmless in centipawns, so cap it
+    // explicitly when the mover had mate and no longer has one.
+    const mateBefore = mateForMover(previousMove, mover)
+    const mateAfter = mateForMover(currentMove, mover)
+    if (mateBefore !== null && mateBefore > 0 && (mateAfter === null || mateAfter <= 0)) {
+        accuracy = Math.min(accuracy, MISSED_MATE_ACCURACY_CAP)
+    }
 
     return {
-        accuracy: clamp(100 * (1 - loss), 0, 100),
-        weight: 1.5 - 2 * Math.abs(winProbabilityBefore - 0.5),
+        accuracy: clamp(accuracy, 0, 100),
+        weight: 1.5 - 2 * Math.abs(moverBefore - 0.5),
         mover,
     }
 }
@@ -197,27 +223,32 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
     }
 }
 
-export function accuracyToElo(accuracy: number) {
-    if (!isFinite(accuracy)) return 0
+export function accuracyToElo(accuracy: number, ratedMoves = 0) {
+    if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES) return 0
 
+    // Accuracy is a noisy estimate from a single game. Shrink short samples
+    // toward a neutral rating instead of presenting a 3000 for three moves.
     const normalized = clamp(accuracy, 0, 100)
-    const rating = 300 + 2700 / (1 + Math.exp(-(normalized - 70) / 9))
+    const estimate = 200 + 2700 / (1 + Math.exp(-(normalized - 78) / 10))
+    const priorMoves = 10
+    const priorRating = 1500
+    const rating = (estimate * ratedMoves + priorRating * priorMoves) / (ratedMoves + priorMoves)
 
     return Math.round(rating / 25) * 25
 }
 
 export function getRatingPhase(accuracy: number[]): { rating: moveRating | null, accuracy: string | null } {
-    if (accuracy.length < PHASE_MIN_MOVES) return { rating: null, accuracy: null }
+    if (accuracy.length < MIN_RATED_MOVES) return { rating: null, accuracy: null }
 
     const average = avg(accuracy)
 
     let rating: moveRating
-    if (average >= 95) rating = 'great'
-    else if (average >= 88) rating = 'best'
-    else if (average >= 78) rating = 'good'
-    else if (average >= 62) rating = 'basic'
-    else if (average >= 45) rating = 'mistake'
-    else if (average >= 25) rating = 'blunder'
+    if (average >= 92) rating = 'great'
+    else if (average >= 85) rating = 'best'
+    else if (average >= 75) rating = 'good'
+    else if (average >= 60) rating = 'basic'
+    else if (average >= 42) rating = 'mistake'
+    else if (average >= 22) rating = 'blunder'
     else rating = 'critical'
 
     return { rating, accuracy: average.toFixed(1) }

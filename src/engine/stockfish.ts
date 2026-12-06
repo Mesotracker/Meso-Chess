@@ -880,6 +880,8 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
                 bestMoveSan,
                 sacrifice,
                 previousStaticEvals: newPreviousStaticEvals,
+                whiteEval,
+                mateInWhite,
             } = await parseMove(stockfish, depth, move, chess, previousStaticEvals, previousBestMoveSan, previousSacrifice, openings, handleAbort, signal)
 
             moves.push({
@@ -895,6 +897,8 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
                 bestMoveSan,
                 sacrifice,
                 previousStaticEvals: newPreviousStaticEvals,
+                whiteEval,
+                mateInWhite,
             })
 
             if (!newPreviousStaticEvals || sacrifice === undefined) continue

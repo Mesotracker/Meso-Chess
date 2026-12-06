@@ -35,11 +35,11 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
         <div ref={componentRef} className="flex flex-col gap-3 items-center">
             <GameChart setMoveNumber={setMoveNumber} moves={moves} container={container} moveNumber={moveNumber} setAnimation={setAnimation} setForward={setForward} />
             <AccuracyChart series={accuracyModel.series} />
-            <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} players={players} />
+            <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} players={players} />
             <hr className="border-neutral-600 w-[85%]" />
             <RatingCount moves={moves} />
             <hr className="border-neutral-600 w-[85%]" />
-            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} accuracyPhases={accuracyModel.phases} />
+            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} />
         </div>
     )
 }
