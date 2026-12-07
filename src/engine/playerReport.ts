@@ -1,4 +1,4 @@
-import { accuracyToElo, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
+import { accuracyToElo, accuracyToPhaseElo, avg, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
 import { openings, parsePGN } from "./stockfish"
 
 export type ReportRange = "day" | "week" | "fortnight" | "month" | "all"
@@ -68,6 +68,32 @@ export interface ReportBrilliants {
     total: number,
 }
 
+export type ReportPhaseId = "opening" | "middlegame" | "endgame"
+
+export const REPORT_PHASES: { id: ReportPhaseId, label: string }[] = [
+    { id: "opening", label: "Opening" },
+    { id: "middlegame", label: "Middlegame" },
+    { id: "endgame", label: "Endgame" },
+]
+
+export interface ReportPhase {
+    accuracy: number | null,
+    elo: number | null,
+    moves: number,
+    mistakes: number,
+    blunders: number,
+    games: number,
+}
+
+export type ReportPhases = Record<ReportPhaseId, ReportPhase>
+
+export interface ReportTimeClass {
+    timeClass: string,
+    games: number,
+    accuracy: number | null,
+    elo: number | null,
+}
+
 export interface ReportGame {
     url: string,
     endTime: number,
@@ -82,6 +108,7 @@ export interface ReportGame {
     elo: number | null,
     ratedMoves: number,
     brilliants: ReportBrilliants,
+    phases: ReportPhases,
     mistakes: number,
     blunders: number,
     criticals: number,
@@ -97,6 +124,8 @@ export interface ReportSummary {
     totalBrilliants: number,
     gamesWithBrilliants: number,
     brilliantBreakdown: Omit<ReportBrilliants, "total">,
+    phases: ReportPhases,
+    timeClasses: ReportTimeClass[],
     bestGame: ReportGame | null,
     record: { wins: number, draws: number, losses: number },
 }
@@ -313,6 +342,22 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
     const tactical = events.tacticalBrilliant ?? 0
     const terminal = events.terminalBrilliant ?? 0
 
+    const summarizePhase = (phase: ReportPhaseId): ReportPhase => {
+        const values = model.phases[phase][color]
+        const phaseEvents = model.phaseEvents[phase][color]
+        const moves = values.length
+        const phaseAccuracy = moves >= MIN_RATED_MOVES ? avg(values) : null
+
+        return {
+            accuracy: phaseAccuracy,
+            elo: phaseAccuracy === null ? null : accuracyToPhaseElo(phaseAccuracy, moves, ratedMoves, phaseEvents),
+            moves,
+            mistakes: phaseEvents.mistake ?? 0,
+            blunders: phaseEvents.blunder ?? 0,
+            games: phaseAccuracy === null ? 0 : 1,
+        }
+    }
+
     return {
         url: game.url,
         endTime: game.end_time * 1000,
@@ -327,10 +372,79 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
         elo: accuracy === null ? null : accuracyToElo(accuracy, ratedMoves, events),
         ratedMoves,
         brilliants: { genius, tactical, terminal, total: genius + tactical + terminal },
+        phases: {
+            opening: summarizePhase("opening"),
+            middlegame: summarizePhase("middlegame"),
+            endgame: summarizePhase("endgame"),
+        },
         mistakes: events.mistake ?? 0,
         blunders: events.blunder ?? 0,
         criticals: events.critical ?? 0,
     }
+}
+
+function medianElo(values: number[]) {
+    if (!values.length) return null
+
+    const sorted = values.slice().sort((a, b) => a - b)
+    const middle = Math.floor(sorted.length / 2)
+    const median = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+
+    return Math.round(median / 25) * 25
+}
+
+function summarizePhase(games: ReportGame[], phase: ReportPhaseId): ReportPhase {
+    let moves = 0
+    let weightedAccuracy = 0
+    let mistakes = 0
+    let blunders = 0
+    let counted = 0
+    const elos: number[] = []
+
+    for (const game of games) {
+        const entry = game.phases[phase]
+        if (entry.accuracy === null) continue
+
+        moves += entry.moves
+        weightedAccuracy += entry.accuracy * entry.moves
+        mistakes += entry.mistakes
+        blunders += entry.blunders
+        counted++
+        if (entry.elo !== null) elos.push(entry.elo)
+    }
+
+    return {
+        accuracy: moves ? weightedAccuracy / moves : null,
+        elo: medianElo(elos),
+        moves,
+        mistakes,
+        blunders,
+        games: counted,
+    }
+}
+
+function summarizeTimeClasses(games: ReportGame[]): ReportTimeClass[] {
+    const groups = new Map<string, ReportGame[]>()
+
+    for (const game of games) {
+        if (game.accuracy === null || game.elo === null) continue
+
+        const group = groups.get(game.timeClass)
+        if (group) group.push(game)
+        else groups.set(game.timeClass, [game])
+    }
+
+    return Array.from(groups, ([timeClass, group]) => {
+        const moves = group.reduce((total, game) => total + game.ratedMoves, 0)
+        const weighted = group.reduce((total, game) => total + (game.accuracy ?? 0) * game.ratedMoves, 0)
+
+        return {
+            timeClass,
+            games: group.length,
+            accuracy: moves ? weighted / moves : null,
+            elo: medianElo(group.map(game => game.elo as number)),
+        }
+    }).sort((a, b) => b.games - a.games || a.timeClass.localeCompare(b.timeClass))
 }
 
 export function summarizeReport(games: ReportGame[]): ReportSummary {
@@ -341,14 +455,8 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
     const elos = ratedGames
         .map(game => game.elo as number)
         .filter(elo => elo > 0)
-        .sort((a, b) => a - b)
 
-    let estimatedElo: number | null = null
-    if (elos.length) {
-        const middle = Math.floor(elos.length / 2)
-        const median = elos.length % 2 === 1 ? elos[middle] : (elos[middle - 1] + elos[middle]) / 2
-        estimatedElo = Math.round(median / 25) * 25
-    }
+    const estimatedElo = medianElo(elos)
 
     const bestGame = ratedGames.reduce<ReportGame | null>((best, game) => {
         if (!best) return game
@@ -383,6 +491,12 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         totalBrilliants,
         gamesWithBrilliants,
         brilliantBreakdown,
+        phases: {
+            opening: summarizePhase(games, "opening"),
+            middlegame: summarizePhase(games, "middlegame"),
+            endgame: summarizePhase(games, "endgame"),
+        },
+        timeClasses: summarizeTimeClasses(games),
         bestGame,
         record,
     }

@@ -24,9 +24,16 @@ export interface AccuracyPoint {
 
 export type ratingEventCounts = Partial<Record<moveRating, number>>
 
+export interface phaseEventCounts {
+    opening: { w: ratingEventCounts, b: ratingEventCounts },
+    middlegame: { w: ratingEventCounts, b: ratingEventCounts },
+    endgame: { w: ratingEventCounts, b: ratingEventCounts },
+}
+
 export interface AccuracyModel {
     total: { w: number, b: number },
     phases: accuracyPhases,
+    phaseEvents: phaseEventCounts,
     series: { w: AccuracyPoint[], b: AccuracyPoint[] },
     rated: { w: number, b: number },
     events: { w: ratingEventCounts, b: ratingEventCounts },
@@ -83,6 +90,14 @@ function invert(color: 'w' | 'b'): 'w' | 'b' {
 
 function emptyPhases(): accuracyPhases {
     return { opening: { w: [], b: [] }, middlegame: { w: [], b: [] }, endgame: { w: [], b: [] } }
+}
+
+function emptyPhaseEvents(): phaseEventCounts {
+    return {
+        opening: { w: {}, b: {} },
+        middlegame: { w: {}, b: {} },
+        endgame: { w: {}, b: {} },
+    }
 }
 
 export function avg(values: number[]) {
@@ -210,6 +225,7 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
     }
     const events: { w: ratingEventCounts, b: ratingEventCounts } = { w: {}, b: {} }
     const phases = emptyPhases()
+    const phaseEvents = emptyPhaseEvents()
 
     let currentPhase: 'opening' | 'middlegame' | 'endgame' = 'opening'
 
@@ -229,21 +245,24 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
         weighted[mover].weight += weight
 
         const moveRating = currentMove.moveRating
-        if (moveRating) events[mover][moveRating] = (events[mover][moveRating] ?? 0) + 1
+        if (moveRating) {
+            events[mover][moveRating] = (events[mover][moveRating] ?? 0) + 1
+            const phaseCounts = phaseEvents[currentPhase][mover]
+            phaseCounts[moveRating] = (phaseCounts[moveRating] ?? 0) + 1
+        }
+
+        phases[currentPhase][mover].push(accuracy)
 
         const board = new Chess(currentMove.fen).board()
 
         switch (currentPhase) {
             case 'opening':
-                phases.opening[mover].push(accuracy)
                 if (isEndOpening(board)) currentPhase = 'middlegame'
                 break
             case 'middlegame':
-                phases.middlegame[mover].push(accuracy)
                 if (isEndMiddlegame(board)) currentPhase = 'endgame'
                 break
             case 'endgame':
-                phases.endgame[mover].push(accuracy)
                 break
         }
     }
@@ -256,6 +275,7 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
     return {
         total,
         phases,
+        phaseEvents,
         series: { w: smoothSeries(points.w), b: smoothSeries(points.b) },
         rated: { w: accuracyValues.w.length, b: accuracyValues.b.length },
         events,
@@ -295,6 +315,21 @@ export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEv
     // toward the middle of the scale for short games. The moves that were
     // actually played are facts, so they are applied on top in full.
     const shrunkBase = (base * ratedMoves + PRIOR_RATING * PRIOR_MOVES) / (ratedMoves + PRIOR_MOVES)
+    const rating = shrunkBase + getRatingAdjustment(events)
+
+    return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
+}
+
+export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}) {
+    if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES || totalRatedMoves < ratedMoves) return null
+
+    // Phases share the game's prior in proportion to the moves played in them,
+    // so a short phase stays on the same scale as the full game while still
+    // being pulled toward the middle of the scale less than a whole game would.
+    const share = totalRatedMoves > 0 ? ratedMoves / totalRatedMoves : 1
+    const priorMoves = PRIOR_MOVES * share
+    const base = accuracyToBaseElo(accuracy)
+    const shrunkBase = (base * ratedMoves + PRIOR_RATING * priorMoves) / (ratedMoves + priorMoves)
     const rating = shrunkBase + getRatingAdjustment(events)
 
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25

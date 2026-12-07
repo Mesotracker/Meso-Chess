@@ -1,5 +1,6 @@
-import type { ReportSummary } from "@/engine/playerReport"
-import { MAX_REPORT_GAMES } from "@/engine/playerReport"
+import { MIN_RATED_MOVES } from "@/engine/accuracy"
+import type { ReportGame, ReportSummary } from "@/engine/playerReport"
+import { MAX_REPORT_GAMES, REPORT_PHASES } from "@/engine/playerReport"
 import RatingSVG from "../svg/rating"
 import ReportTrend from "./reportTrend"
 import { capitalize, formatReportDate } from "./format"
@@ -22,6 +23,24 @@ function resultClass(result: "win" | "loss" | "draw") {
 
 function accuracyText(value: number | null) {
     return value === null ? "—" : `${value.toFixed(1)}%`
+}
+
+function phaseAccuracy(game: ReportGame) {
+    return REPORT_PHASES
+        .map(phase => {
+            const accuracy = game.phases[phase.id].accuracy
+            return accuracy === null ? "—" : `${Math.round(accuracy)}`
+        })
+        .join(" / ")
+}
+
+function phaseTooltip(game: ReportGame) {
+    return REPORT_PHASES
+        .map(phase => {
+            const entry = game.phases[phase.id]
+            return `${phase.label}: ${entry.accuracy === null ? "not rated" : `${entry.accuracy.toFixed(1)}% accuracy`}`
+        })
+        .join(" · ")
 }
 
 function StatCard(props: { label: string, value: React.ReactNode, detail: string, highlight?: boolean }) {
@@ -47,6 +66,13 @@ export default function ReportResults(props: {
 }) {
     const { summary, username, rangeLabel, dayLabel, capped, skipped, onShowRange } = props
     const { bestGame, record } = summary
+
+    const phasesWithElo = REPORT_PHASES
+        .map(phase => ({ ...phase, entry: summary.phases[phase.id] }))
+        .filter(phase => phase.entry.elo !== null)
+    const rankedPhases = phasesWithElo.slice().sort((a, b) => (b.entry.elo ?? 0) - (a.entry.elo ?? 0))
+    const strongest = rankedPhases[0] ?? null
+    const weakest = rankedPhases.length > 1 ? rankedPhases[rankedPhases.length - 1] : null
 
     return (
         <div className="flex flex-col gap-4">
@@ -90,6 +116,89 @@ export default function ReportResults(props: {
                     detail={`${record.wins}W · ${record.draws}D · ${record.losses}L`}
                 />
             </div>
+
+            <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+                <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
+                    <h2 className="font-extrabold text-lg text-foreground">Phase ratings</h2>
+                    <span className="text-xs text-foregroundGrey">Estimated Elo in each part of the game</span>
+                </div>
+
+                <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
+                    {REPORT_PHASES.map(phase => {
+                        const entry = summary.phases[phase.id]
+                        const best = phasesWithElo.length > 1 && strongest?.id === phase.id
+
+                        return (
+                            <div key={phase.id} className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2 min-w-0">
+                                <div className="flex flex-row items-center justify-between gap-2">
+                                    <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">{phase.label}</span>
+                                    {best ? <span className="text-[10px] uppercase tracking-wide font-extrabold text-backgroundBoxBoxHighlightedHover">Strongest</span> : ""}
+                                </div>
+                                <div className="flex flex-row items-baseline gap-1.5">
+                                    <span className="text-3xl font-extrabold leading-none text-foreground">{entry.elo ?? "—"}</span>
+                                    <span className="text-xs text-foregroundGrey">{entry.elo === null ? "not enough moves" : "Elo"}</span>
+                                </div>
+                                <span className="text-xs text-foregroundGrey leading-snug">
+                                    {entry.accuracy === null
+                                        ? `${entry.moves} rated ${entry.moves === 1 ? "move" : "moves"} · needs ${MIN_RATED_MOVES}`
+                                        : `${entry.accuracy.toFixed(1)}% accuracy · ${entry.moves} rated ${entry.moves === 1 ? "move" : "moves"}`}
+                                </span>
+                                <div className="relative h-1.5 w-full rounded-full bg-backgroundBoxDarker">
+                                    <div className="h-full rounded-full bg-backgroundBoxBoxHighlighted" style={{ width: `${Math.min(100, ((entry.elo ?? 0) / 3000) * 100)}%` }} />
+                                    {summary.estimatedElo !== null ? (
+                                        <span
+                                            className="absolute -top-0.5 h-2.5 w-[2px] rounded-full bg-foreground"
+                                            style={{ left: `${Math.min(99, (summary.estimatedElo / 3000) * 100)}%` }}
+                                            title={`Overall ${summary.estimatedElo} Elo`}
+                                        />
+                                    ) : ""}
+                                </div>
+                                <div className="flex flex-row flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-foregroundGrey">
+                                    <span>{entry.games} {entry.games === 1 ? "game" : "games"}</span>
+                                    <span>{entry.mistakes} {entry.mistakes === 1 ? "mistake" : "mistakes"}</span>
+                                    <span>{entry.blunders} {entry.blunders === 1 ? "blunder" : "blunders"}</span>
+                                </div>
+                            </div>
+                        )
+                    })}
+                </div>
+
+                <div className="flex flex-row flex-wrap justify-between gap-2 text-xs text-foregroundGrey">
+                    <span>
+                        {strongest && weakest ? (
+                            <>
+                                Strongest: <span className="font-bold text-foreground">{strongest.label}</span>
+                                {summary.estimatedElo !== null && strongest.entry.elo !== null ? ` (${strongest.entry.elo >= summary.estimatedElo ? "+" : ""}${strongest.entry.elo - summary.estimatedElo} vs overall)` : ""}
+                                {" · "}Weakest: <span className="font-bold text-foreground">{weakest.label}</span>
+                                {summary.estimatedElo !== null && weakest.entry.elo !== null ? ` (${weakest.entry.elo >= summary.estimatedElo ? "+" : ""}${weakest.entry.elo - summary.estimatedElo} vs overall)` : ""}
+                            </>
+                        ) : "Play games with 3+ rated moves in at least two phases to compare them."}
+                    </span>
+                    <span>Bars scaled 0–3000 Elo · marker is the overall rating</span>
+                </div>
+            </div>
+
+            {summary.timeClasses.length ? (
+                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2">
+                    <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
+                        <h2 className="font-extrabold text-lg text-foreground">Time classes</h2>
+                        <span className="text-xs text-foregroundGrey">Accuracy and rating by game speed</span>
+                    </div>
+                    <div className="grid grid-cols-2 vertical:grid-cols-4 gap-2">
+                        {summary.timeClasses.map(entry => (
+                            <div key={entry.timeClass} className="bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                                <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey truncate">{capitalize(entry.timeClass)}</span>
+                                <span className="text-xl font-extrabold leading-none text-foreground">
+                                    {entry.elo ?? "—"}{entry.elo !== null ? <span className="text-xs font-bold text-foregroundGrey"> Elo</span> : ""}
+                                </span>
+                                <span className="text-[11px] text-foregroundGrey truncate">
+                                    {entry.accuracy === null ? "—" : `${entry.accuracy.toFixed(1)}%`} · {entry.games} {entry.games === 1 ? "game" : "games"}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            ) : ""}
 
             <ReportTrend games={summary.trend} />
 
@@ -155,6 +264,7 @@ export default function ReportResults(props: {
                                 <th className="py-2 pl-3 pr-2 font-bold">Date</th>
                                 <th className="py-2 px-2 font-bold">Opponent</th>
                                 <th className="py-2 px-2 font-bold">Result</th>
+                                <th className="py-2 px-2 font-bold text-right" title="Opening / middlegame / endgame accuracy">O / M / E</th>
                                 <th className="py-2 px-2 font-bold text-right">Accuracy</th>
                                 <th className="py-2 px-2 font-bold text-right">Rating</th>
                                 <th className="py-2 pl-2 pr-3 font-bold text-right">Brilliants</th>
@@ -173,6 +283,7 @@ export default function ReportResults(props: {
                                     <td className="py-2 px-2">
                                         <span className={`inline-block px-2 py-0.5 rounded-borderRoundness text-xs font-extrabold ${resultClass(game.result)}`}>{resultLabel(game.result)}</span>
                                     </td>
+                                    <td className="py-2 px-2 text-right font-bold whitespace-nowrap text-foregroundGrey" title={phaseTooltip(game)}>{phaseAccuracy(game)}</td>
                                     <td className="py-2 px-2 text-right font-bold" title={`${game.ratedMoves} rated moves`}>{accuracyText(game.accuracy)}</td>
                                     <td className="py-2 px-2 text-right font-bold">{game.elo ?? "—"}</td>
                                     <td className={`py-2 pl-2 pr-3 text-right font-bold ${game.brilliants.total ? "text-highlightGenius" : "text-foregroundGrey"}`}>{game.brilliants.total || "—"}</td>

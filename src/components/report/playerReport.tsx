@@ -326,7 +326,7 @@ export default function PlayerReport() {
         <div className="w-full max-w-[1050px] mx-auto flex flex-col gap-4 py-2">
             <div className="flex flex-col gap-1">
                 <h1 className="text-3xl font-extrabold text-foreground">Player report</h1>
-                <p className="text-foregroundGrey">Scan a Chess.com player&apos;s recent games for an accuracy trend, brilliants, their best game and an estimated playing Elo.</p>
+                <p className="text-foregroundGrey">Scan a Chess.com player&apos;s recent games for an accuracy trend, brilliants, opening, middlegame and endgame ratings, a time-class breakdown, their best game and an estimated playing Elo.</p>
             </div>
 
             <form onSubmit={runReport} className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
@@ -377,7 +377,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Quick scan at depth {REPORT_DEPTH}. Up to {MAX_REPORT_GAMES} of the newest standard games are analyzed per report.
-                    A game calendar appears once the scan starts, and you can browse back through every archived month.
+                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts, and you can browse back through every archived month.
                 </p>
             </form>
 
