@@ -1,6 +1,5 @@
 import { players } from "@/context/analyze";
 import { BISHOP, Chess, Color, KNIGHT, Move, PAWN, PieceSymbol, QUEEN, ROOK, Square, WHITE } from "chess.js";
-import { SetStateAction } from "react";
 import { countAllowedForks, countFutureTacticReplies, getWinningMajorCapture, isForkMove, isPinSkewerDiscovered } from "./tactics";
 import type { moveRating } from "./ratings";
 
@@ -790,7 +789,7 @@ export async function parsePosition(stockfish: Worker, chess: Chess, depth: numb
     }
 }
 
-export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openings: openings, setProgress: React.Dispatch<SetStateAction<number>>, signal: AbortSignal): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
+export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
     return new Promise(async (resolve, reject) => {
         function handleAbort() {
             reject(new Error('canceled'))

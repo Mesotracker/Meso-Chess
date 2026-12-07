@@ -1,0 +1,330 @@
+"use client"
+
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
+import {
+    analyzeReportGame,
+    createReportEngine,
+    fetchReportGames,
+    fetchReportOpenings,
+    MAX_REPORT_GAMES,
+    REPORT_DEPTH,
+    REPORT_RANGES,
+    ReportError,
+    summarizeReport,
+} from "@/engine/playerReport"
+import type { ReportGame, ReportRange } from "@/engine/playerReport"
+import { prepareStockfish } from "@/engine/stockfish"
+import { getAproxMemory } from "@/engine/wasmChecks"
+import ReportResults from "./reportResults"
+import { formatReportDate } from "./format"
+
+type ReportStatus = "idle" | "fetching" | "starting" | "analyzing" | "done" | "empty"
+
+const DEFAULT_RANGE: ReportRange = "week"
+const ENGINE_TIMEOUT = 30000
+
+interface CurrentGame {
+    index: number,
+    total: number,
+    opponent: string,
+    endTime: number,
+}
+
+function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new ReportError("The analysis engine took too long to start. Reload the page and try again.")), milliseconds)
+
+        promise.then(value => {
+            clearTimeout(timer)
+            resolve(value)
+        }, error => {
+            clearTimeout(timer)
+            reject(error)
+        })
+    })
+}
+
+export default function PlayerReport() {
+    const [username, setUsername] = useState("")
+    const [range, setRange] = useState<ReportRange>(DEFAULT_RANGE)
+    const [resultUsername, setResultUsername] = useState("")
+    const [resultRange, setResultRange] = useState<ReportRange>(DEFAULT_RANGE)
+    const [status, setStatus] = useState<ReportStatus>("idle")
+    const [message, setMessage] = useState("")
+    const [progress, setProgress] = useState(0)
+    const [currentGame, setCurrentGame] = useState<CurrentGame | null>(null)
+    const [games, setGames] = useState<ReportGame[]>([])
+    const [skipped, setSkipped] = useState(0)
+    const [capped, setCapped] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+
+    const abortRef = useRef<AbortController | null>(null)
+    const workerRef = useRef<Worker | null>(null)
+
+    const running = status === "fetching" || status === "starting" || status === "analyzing"
+    const summary = useMemo(() => summarizeReport(games), [games])
+    const rangeLabel = REPORT_RANGES.find(option => option.id === resultRange)?.label ?? "Selected range"
+
+    useEffect(() => {
+        const savedUsername = localStorage.getItem("reportUsername")
+        if (savedUsername) setUsername(savedUsername)
+
+        const savedRange = localStorage.getItem("reportRange")
+        if (REPORT_RANGES.some(option => option.id === savedRange)) setRange(savedRange as ReportRange)
+    }, [])
+
+    useEffect(() => {
+        return () => {
+            abortRef.current?.abort()
+            workerRef.current?.terminate()
+        }
+    }, [])
+
+    function changeRange(nextRange: ReportRange) {
+        setRange(nextRange)
+        localStorage.setItem("reportRange", nextRange)
+    }
+
+    function cancelReport() {
+        abortRef.current?.abort()
+
+        const worker = workerRef.current
+        if (!worker) return
+
+        try {
+            worker.postMessage("stop")
+        } catch { }
+    }
+
+    async function runReport(e: FormEvent<HTMLFormElement>) {
+        e.preventDefault()
+
+        if (running) return
+
+        const player = username.trim()
+
+        if (!player) {
+            setError("Enter a Chess.com username.")
+            return
+        }
+
+        localStorage.setItem("reportUsername", player)
+        setResultUsername(player)
+        setResultRange(range)
+
+        setError(null)
+        setGames([])
+        setSkipped(0)
+        setCapped(false)
+        setProgress(0)
+        setCurrentGame(null)
+        setMessage("Fetching game archives…")
+        setStatus("fetching")
+
+        const controller = new AbortController()
+        abortRef.current = controller
+
+        let worker: Worker | null = null
+        let skippedGames = 0
+
+        try {
+            const fetched = await fetchReportGames(player, range, controller.signal, setMessage)
+
+            if (!fetched.games.length) {
+                setStatus("empty")
+                setMessage("")
+                return
+            }
+
+            setCapped(fetched.capped)
+            setStatus("starting")
+            setMessage("Loading the analysis engine…")
+
+            worker = createReportEngine()
+            workerRef.current = worker
+
+            const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
+            await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
+
+            if (controller.signal.aborted) throw new ReportError("Report cancelled.")
+
+            const openings = await fetchReportOpenings(controller.signal)
+            const total = fetched.games.length
+            const analyzed: ReportGame[] = []
+
+            setStatus("analyzing")
+            setMessage("Analyzing games…")
+
+            for (let i = 0; i < fetched.games.length; i++) {
+                if (controller.signal.aborted) throw new ReportError("Report cancelled.")
+
+                const game = fetched.games[i]
+
+                setCurrentGame({
+                    index: i + 1,
+                    total,
+                    opponent: game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username,
+                    endTime: game.end_time * 1000,
+                })
+
+                try {
+                    const analyzedGame = await analyzeReportGame(
+                        worker,
+                        game,
+                        player,
+                        REPORT_DEPTH,
+                        openings,
+                        controller.signal,
+                        gameProgress => {
+                            setProgress(Math.min(99, ((i + Math.min(gameProgress, 100) / 100) / total) * 100))
+                        }
+                    )
+
+                    analyzed.push(analyzedGame)
+                    setGames([...analyzed])
+                } catch (gameError) {
+                    if (controller.signal.aborted) throw gameError
+                    skippedGames++
+                }
+            }
+
+            setSkipped(skippedGames)
+
+            if (!analyzed.length) throw new ReportError("None of the games in this range could be analyzed. Try a different range or player.")
+
+            setProgress(100)
+            setMessage("")
+            setStatus("done")
+        } catch (reportError) {
+            if (controller.signal.aborted) {
+                setStatus("idle")
+                setMessage("")
+                return
+            }
+
+            setError(reportError instanceof ReportError ? reportError.message : "The report could not be finished. Try again in a moment.")
+            setStatus("idle")
+        } finally {
+            setCurrentGame(null)
+            abortRef.current = null
+            workerRef.current = null
+
+            if (worker) {
+                try {
+                    worker.postMessage("quit")
+                } catch { }
+
+                worker.terminate()
+            }
+        }
+    }
+
+    const barWidth = status === "analyzing" ? `${Math.max(1, progress)}%` : status === "starting" ? "12%" : "8%"
+
+    return (
+        <div className="w-full max-w-[1050px] mx-auto flex flex-col gap-4 py-2">
+            <div className="flex flex-col gap-1">
+                <h1 className="text-3xl font-extrabold text-foreground">Player report</h1>
+                <p className="text-foregroundGrey">Scan a Chess.com player&apos;s recent games for an accuracy trend, brilliants, their best game and an estimated playing Elo.</p>
+            </div>
+
+            <form onSubmit={runReport} className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+                <div className="flex flex-col navTop:flex-row gap-2">
+                    <div className="flex-1 min-w-0">
+                        <label htmlFor="report-username" className="sr-only">Chess.com username</label>
+                        <input
+                            id="report-username"
+                            type="text"
+                            value={username}
+                            onChange={e => setUsername(e.currentTarget.value)}
+                            disabled={running}
+                            spellCheck={false}
+                            autoCapitalize="none"
+                            autoComplete="off"
+                            placeholder="Chess.com username"
+                            className="w-full h-14 px-4 flex items-center transition-colors text-lg font-bold rounded-borderRoundness border-border hover:border-borderHighlighted focus:border-borderHighlighted border-solid border-[1px] bg-backgroundBoxBox outline-none placeholder:text-placeholder placeholder:font-normal disabled:opacity-60"
+                        />
+                    </div>
+                    <button
+                        type="submit"
+                        disabled={running}
+                        className="h-14 px-6 rounded-borderRoundness text-lg font-extrabold bg-backgroundBoxBoxHighlighted hover:bg-backgroundBoxBoxHighlightedHover transition-colors disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                        {running ? "Scanning…" : "Build report"}
+                    </button>
+                </div>
+
+                <div className="flex flex-row flex-wrap gap-2">
+                    {REPORT_RANGES.map(option => {
+                        const selected = range === option.id
+
+                        return (
+                            <button
+                                key={option.id}
+                                type="button"
+                                title={option.title}
+                                disabled={running}
+                                aria-pressed={selected}
+                                onClick={() => changeRange(option.id)}
+                                className={`px-3 py-2 rounded-borderRoundness text-sm font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${selected ? "bg-backgroundBoxBoxHighlighted text-black" : "bg-backgroundBoxBox text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted"}`}
+                            >
+                                {option.label}
+                            </button>
+                        )
+                    })}
+                </div>
+
+                <p className="text-xs text-foregroundGrey">
+                    Quick scan at depth {REPORT_DEPTH}. Up to {MAX_REPORT_GAMES} of the newest standard games are analyzed per report.
+                </p>
+            </form>
+
+            {error ? (
+                <div className="bg-lossRed text-white rounded-borderRoundness p-3 font-bold" role="alert">{error}</div>
+            ) : ""}
+
+            {running ? (
+                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+                    <div className="flex flex-row justify-between items-baseline gap-2">
+                        <span className="font-extrabold text-lg">
+                            {status === "fetching" ? "Finding games" : status === "starting" ? "Starting engine" : "Analyzing games"}
+                        </span>
+                        <span className="text-sm font-bold text-foregroundGrey">{status === "analyzing" ? `${Math.floor(progress)}%` : ""}</span>
+                    </div>
+
+                    <div className="h-2 w-full rounded-full bg-backgroundBoxBox overflow-hidden">
+                        <div
+                            className={`h-full bg-backgroundBoxBoxHighlighted transition-[width] duration-150 ${status === "fetching" ? "animate-pulse" : ""}`}
+                            style={{ width: barWidth }}
+                        />
+                    </div>
+
+                    <div className="flex flex-row flex-wrap justify-between gap-2 text-sm text-foregroundGrey">
+                        <span className="min-w-0 truncate">{message}</span>
+                        {currentGame ? <span className="whitespace-nowrap">Game {currentGame.index} of {currentGame.total}</span> : ""}
+                    </div>
+
+                    <div className="flex flex-row flex-wrap justify-between items-center gap-2">
+                        <span className="min-w-0 truncate text-xs text-foregroundGrey">
+                            {currentGame ? `vs ${currentGame.opponent} · ${formatReportDate(currentGame.endTime)}` : "This can take a few minutes for a large batch."}
+                        </span>
+                        <button type="button" onClick={cancelReport} className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-sm font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors">
+                            Cancel
+                        </button>
+                    </div>
+                </div>
+            ) : ""}
+
+            {status === "empty" ? (
+                <div className="bg-backgroundBox rounded-borderRoundness p-6 flex flex-col gap-2 items-center text-center">
+                    <span className="font-extrabold text-xl">No standard games found</span>
+                    <span className="text-sm text-foregroundGrey">Try a longer time range or check that the username is spelled correctly.</span>
+                </div>
+            ) : ""}
+
+            {status === "done" ? (
+                <ReportResults summary={summary} username={resultUsername} rangeLabel={rangeLabel} capped={capped} skipped={skipped} />
+            ) : ""}
+        </div>
+    )
+}

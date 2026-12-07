@@ -1,0 +1,176 @@
+import type { ReportSummary } from "@/engine/playerReport"
+import { MAX_REPORT_GAMES } from "@/engine/playerReport"
+import RatingSVG from "../svg/rating"
+import ReportTrend from "./reportTrend"
+import { capitalize, formatReportDate } from "./format"
+
+function resultLabel(result: "win" | "loss" | "draw") {
+    switch (result) {
+        case "win": return "Win"
+        case "loss": return "Loss"
+        default: return "Draw"
+    }
+}
+
+function resultClass(result: "win" | "loss" | "draw") {
+    switch (result) {
+        case "win": return "bg-winGreen text-black"
+        case "loss": return "bg-lossRed text-white"
+        default: return "bg-backgroundBoxBox text-foregroundGrey"
+    }
+}
+
+function accuracyText(value: number | null) {
+    return value === null ? "—" : `${value.toFixed(1)}%`
+}
+
+function StatCard(props: { label: string, value: React.ReactNode, detail: string, highlight?: boolean }) {
+    const { label, value, detail, highlight } = props
+
+    return (
+        <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-1 min-w-0">
+            <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">{label}</span>
+            <span className={`font-extrabold leading-none ${highlight ? "text-4xl text-backgroundBoxBoxHighlightedHover" : "text-3xl text-foreground"}`}>{value}</span>
+            <span className="text-xs text-foregroundGrey leading-snug">{detail}</span>
+        </div>
+    )
+}
+
+export default function ReportResults(props: { summary: ReportSummary, username: string, rangeLabel: string, capped: boolean, skipped: number }) {
+    const { summary, username, rangeLabel, capped, skipped } = props
+    const { bestGame, record } = summary
+
+    return (
+        <div className="flex flex-col gap-4">
+            <div className="flex flex-row flex-wrap justify-between items-end gap-2">
+                <div className="min-w-0">
+                    <h2 className="text-2xl font-extrabold text-foreground break-words">{username}</h2>
+                    <p className="text-sm text-foregroundGrey">
+                        {rangeLabel} · {summary.games.length} standard games scanned{capped ? ` (most recent ${MAX_REPORT_GAMES})` : ""}
+                    </p>
+                </div>
+                <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" target="_blank" rel="noreferrer" href={`https://www.chess.com/member/${encodeURIComponent(username)}`}>Chess.com profile ↗</a>
+            </div>
+
+            <div className="grid grid-cols-2 vertical:grid-cols-4 gap-3">
+                <StatCard
+                    label="Estimated playing Elo"
+                    value={summary.estimatedElo ?? "—"}
+                    detail={summary.estimatedElo === null ? "Not enough ratable games" : `Median of ${summary.ratedGames} rated ${summary.ratedGames === 1 ? "game" : "games"}`}
+                    highlight
+                />
+                <StatCard
+                    label="Average accuracy"
+                    value={summary.averageAccuracy === null ? "—" : `${summary.averageAccuracy.toFixed(1)}%`}
+                    detail={summary.averageAccuracy === null ? "Not enough ratable games" : `Across ${summary.totalRatedMoves} rated moves`}
+                />
+                <StatCard
+                    label="Brilliant moves"
+                    value={summary.totalBrilliants}
+                    detail={summary.totalBrilliants ? `Across ${summary.gamesWithBrilliants} ${summary.gamesWithBrilliants === 1 ? "game" : "games"}` : "None found in this range"}
+                />
+                <StatCard
+                    label="Games scanned"
+                    value={summary.games.length}
+                    detail={`${record.wins}W · ${record.draws}D · ${record.losses}L`}
+                />
+            </div>
+
+            <ReportTrend games={summary.trend} />
+
+            <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
+                <div className="vertical:col-span-2 bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+                    <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
+                        <h2 className="font-extrabold text-lg text-foreground">Best game</h2>
+                        <span className="text-xs text-foregroundGrey">Highest quick-scan rating</span>
+                    </div>
+                    {bestGame ? (
+                        <div className="flex flex-row flex-wrap items-center gap-4">
+                            <div title="Estimated game rating" className="text-4xl font-extrabold text-backgroundBoxBoxHighlightedHover leading-none">{bestGame.elo ?? "—"}</div>
+                            <div className="flex-1 min-w-[180px] flex flex-col gap-1">
+                                <span className="font-bold text-foreground">vs {bestGame.opponent}{bestGame.opponentRating ? ` (${bestGame.opponentRating})` : ""}</span>
+                                <span className="text-sm text-foregroundGrey">{formatReportDate(bestGame.endTime)} · {capitalize(bestGame.timeClass)} · {bestGame.color === "w" ? "White" : "Black"} · {resultLabel(bestGame.result)}</span>
+                                <span className="text-sm text-foregroundGrey">
+                                    {accuracyText(bestGame.accuracy)} accuracy · {bestGame.ratedMoves} rated moves
+                                    {bestGame.brilliants.total ? ` · ${bestGame.brilliants.total} brilliant${bestGame.brilliants.total === 1 ? "" : "s"}` : ""}
+                                </span>
+                            </div>
+                            <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" href={bestGame.url} target="_blank" rel="noreferrer">View game ↗</a>
+                        </div>
+                    ) : (
+                        <p className="text-sm text-foregroundGrey">No game in this range had enough moves to rate.</p>
+                    )}
+                </div>
+
+                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+                    <div className="flex flex-row justify-between items-center gap-2">
+                        <h2 className="font-extrabold text-lg text-foreground">Brilliants</h2>
+                        <RatingSVG rating="genius" size={26} />
+                    </div>
+                    <div className="flex flex-row items-baseline gap-2">
+                        <span className="text-4xl font-extrabold text-highlightGenius leading-none">{summary.totalBrilliants}</span>
+                        <span className="text-xs text-foregroundGrey">total</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
+                            <span className="font-extrabold text-lg text-highlightGenius">{summary.brilliantBreakdown.genius}</span>
+                            <span className="text-[11px] text-foregroundGrey">Genius</span>
+                        </div>
+                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
+                            <span className="font-extrabold text-lg text-highlightTacticalBrilliant">{summary.brilliantBreakdown.tactical}</span>
+                            <span className="text-[11px] text-foregroundGrey">Tactical</span>
+                        </div>
+                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
+                            <span className="font-extrabold text-lg text-highlightTerminalBrilliant">{summary.brilliantBreakdown.terminal}</span>
+                            <span className="text-[11px] text-foregroundGrey">Terminal</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2">
+                <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
+                    <h2 className="font-extrabold text-lg text-foreground">Scanned games</h2>
+                    <span className="text-xs text-foregroundGrey">Newest first</span>
+                </div>
+                <div className="max-h-[430px] overflow-auto rounded-borderRoundness">
+                    <table className="w-full text-sm border-collapse">
+                        <thead className="sticky top-0 bg-backgroundBoxDarker z-10">
+                            <tr className="text-left text-foregroundGrey">
+                                <th className="py-2 pl-3 pr-2 font-bold">Date</th>
+                                <th className="py-2 px-2 font-bold">Opponent</th>
+                                <th className="py-2 px-2 font-bold">Result</th>
+                                <th className="py-2 px-2 font-bold text-right">Accuracy</th>
+                                <th className="py-2 px-2 font-bold text-right">Rating</th>
+                                <th className="py-2 pl-2 pr-3 font-bold text-right">Brilliants</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {summary.games.map(game => (
+                                <tr key={game.url} className="border-t border-neutral-700 hover:bg-backgroundBoxHover transition-colors">
+                                    <td className="py-2 pl-3 pr-2 whitespace-nowrap text-foregroundGrey">{formatReportDate(game.endTime)}</td>
+                                    <td className="py-2 px-2 min-w-[140px]">
+                                        <a className="flex flex-row items-center gap-2 font-bold hover:text-foregroundHighlighted" href={game.url} target="_blank" rel="noreferrer" title={`Open ${game.opponent}'s game on Chess.com`}>
+                                            <span className={`h-3 w-3 min-w-[12px] rounded-borderRoundness ${game.color === "w" ? "bg-evaluationBarWhite" : "bg-evaluationBarBlack border border-neutral-500"}`} />
+                                            <span className="truncate max-w-[180px]">{game.opponent}</span>
+                                        </a>
+                                    </td>
+                                    <td className="py-2 px-2">
+                                        <span className={`inline-block px-2 py-0.5 rounded-borderRoundness text-xs font-extrabold ${resultClass(game.result)}`}>{resultLabel(game.result)}</span>
+                                    </td>
+                                    <td className="py-2 px-2 text-right font-bold" title={`${game.ratedMoves} rated moves`}>{accuracyText(game.accuracy)}</td>
+                                    <td className="py-2 px-2 text-right font-bold">{game.elo ?? "—"}</td>
+                                    <td className={`py-2 pl-2 pr-3 text-right font-bold ${game.brilliants.total ? "text-highlightGenius" : "text-foregroundGrey"}`}>{game.brilliants.total || "—"}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {skipped > 0 ? (
+                <p className="text-xs text-foregroundGrey">{skipped} {skipped === 1 ? "game was" : "games were"} skipped because the game could not be read.</p>
+            ) : ""}
+        </div>
+    )
+}
