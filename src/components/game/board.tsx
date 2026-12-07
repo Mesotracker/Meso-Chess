@@ -440,7 +440,7 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
     const leftSize = guideSize / 4.5
     const rightSize = guideSize / 2.5
 
-    const chess = new Chess(fen)
+    const chess = new Chess(fen || undefined)
     const board = chess.board()
     if (!white) flipBoard(board)
 
@@ -456,7 +456,7 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
     const highlightColor = highlightByRating ? filteredHighlightStyle[moveRating as keyof typeof filteredHighlightStyle]?.color || boardThemes[boardTheme].highlight : boardThemes[boardTheme].highlight
     const highlightRating = filteredHighlightStyle[moveRating as keyof typeof filteredHighlightStyle]?.rating
 
-    const soundChessInstance = forward ? chess : new Chess(nextFen)
+    const soundChessInstance = forward ? chess : new Chess(nextFen || undefined)
     const soundCaptureInstance = forward ? capture : nextCapture
     const soundCastleInstance = forward ? castle : nextCastle
 

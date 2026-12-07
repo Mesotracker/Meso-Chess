@@ -1,5 +1,5 @@
 import { moveRating } from "@/engine/stockfish"
-import { accuracyPhases, accuracyToElo, getRatingPhase, MIN_RATED_MOVES } from "@/engine/accuracy"
+import { accuracyPhases, accuracyToElo, getRatingPhase, MIN_RATED_MOVES, ratingEventCounts } from "@/engine/accuracy"
 import RatingBox from "./ratingBox"
 import RatingSVG from "@/components/svg/rating"
 
@@ -19,26 +19,26 @@ function RatingIcon(props: { ratingPhase: { rating: moveRating | null, accuracy:
     return <RatingSVG draggable rating={rating} size={30} title={titleText + ': ' + accuracy} />
 }
 
-export default function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases }) {
-    const { accuracy, accuracyPhases, rated, reducedSummary } = props
+export default function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases, events: { w: ratingEventCounts, b: ratingEventCounts } }) {
+    const { accuracy, accuracyPhases, rated, reducedSummary, events } = props
 
-    function estimatedRating(value: number, count: number) {
+    function estimatedRating(value: number, count: number, ratingEvents: ratingEventCounts) {
         if (count < MIN_RATED_MOVES) return '-'
-        return topElo(accuracyToElo(value, count))
+        return topElo(accuracyToElo(value, count, ratingEvents))
     }
 
     function ratingTitle(count: number) {
         if (count < MIN_RATED_MOVES) return 'Not enough rated moves'
-        return `Estimated from ${count} rated moves; short games are pulled toward 1500`
+        return `Base rating from accuracy (75% is about 750 Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost a lot. Short games are pulled toward the middle. ${count} rated moves.`
     }
 
     return (
         <div className="w-[85%] flex flex-col items-end gap-3">
             <div className="flex flex-row w-full justify-between items-center">
-                <span className="font-bold text-foregroundGrey reduceSummary:text-lg text-base" title="Estimated from move accuracy. Short games are pulled toward 1500.">{reducedSummary ? '' : 'Game '}Rating</span>
+                <span className="font-bold text-foregroundGrey reduceSummary:text-lg text-base" title="Base rating from accuracy, adjusted for the moves played. Short games are pulled toward the middle.">{reducedSummary ? '' : 'Game '}Rating</span>
                 <div className="flex flex-row reduceSummary:w-[262px] reduceSummary:min-w-[262px] min-w-[160px] w-[160px] justify-between">
-                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.w)} white>{estimatedRating(accuracy.w, rated.w)}</RatingBox>
-                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.b)}>{estimatedRating(accuracy.b, rated.b)}</RatingBox>
+                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.w)} white>{estimatedRating(accuracy.w, rated.w, events.w)}</RatingBox>
+                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.b)}>{estimatedRating(accuracy.b, rated.b, events.b)}</RatingBox>
                 </div>
             </div>
             <div className="flex flex-row w-full justify-between items-center">

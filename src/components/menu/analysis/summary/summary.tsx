@@ -39,7 +39,7 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
             <hr className="border-neutral-600 w-[85%]" />
             <RatingCount moves={moves} />
             <hr className="border-neutral-600 w-[85%]" />
-            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} />
+            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} events={accuracyModel.events} />
         </div>
     )
 }

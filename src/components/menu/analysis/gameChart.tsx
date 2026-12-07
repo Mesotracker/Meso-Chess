@@ -55,6 +55,8 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
     }, [moves])
 
     function hoverMove(e: React.MouseEvent) {
+        if (totalMoves <= 0) return
+
         const svg = e.currentTarget as SVGAElement
         const svgPosition = svg.getBoundingClientRect().x
 
@@ -63,23 +65,31 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
         const mouseInSvgPosition = mousePosition - svgPosition
 
         const moveSize = size.width / totalMoves
+        if (!moveSize) return
+
         const move = Math.round(mouseInSvgPosition / moveSize)
 
         setHoveredMove(move)
     }
 
     function changeMoveNumber() {
-        if (hoveredMove === moveNumber) return
+        // The chart can be clicked before the pointer ever moved over it (touch,
+        // keyboard, fast clicks), so there may be no hovered move. Never write a
+        // non-finite or out-of-range move number into the app state.
+        if (!Number.isFinite(hoveredMove)) return
 
-        if (Math.abs(moveNumber - hoveredMove) === 1) {
+        const target = Math.min(Math.max(Math.round(hoveredMove), 0), totalMoves)
+        if (target === moveNumber) return
+
+        if (Math.abs(moveNumber - target) === 1) {
             setAnimation(true)
         }
-        if (hoveredMove > moveNumber) {
+        if (target > moveNumber) {
             setForward(true)
         } else {
             setForward(false)
         }
-        setMoveNumber(hoveredMove)
+        setMoveNumber(target)
     }
 
     function getMoveY(move: move, moveNumber: number) {
@@ -107,11 +117,12 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
     }
 
     function getMoveX(moveNumber: number, maxNumber: number) {
+        if (maxNumber <= 0 || !Number.isFinite(moveNumber)) return NaN
         return moveNumber / maxNumber
     }
 
     const lastBookMove = getLastBookMove(moves)
-    const currentRating = moves[moveNumber].moveRating
+    const currentRating = moves[moveNumber]?.moveRating
     const strokeColor = currentRating && currentRating !== 'forced' ? importantCssVar(currentRating) : 'foregroundGrey'
 
     return (

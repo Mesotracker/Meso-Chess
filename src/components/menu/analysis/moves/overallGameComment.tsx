@@ -58,6 +58,10 @@ export default function getOverallGameComment(playerNames: [string, string], res
             randomBool = Boolean(Math.floor(Math.random() * 2))
             comment = getComment(COMMENTS.unknown, randomBool ? white : black, randomBool ? black : white)
             break
+        default:
+            randomBool = Boolean(Math.floor(Math.random() * 2))
+            comment = getComment(COMMENTS.unknown, randomBool ? white : black, randomBool ? black : white)
+            break
     }
 
     return comment

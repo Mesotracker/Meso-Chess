@@ -160,7 +160,7 @@ export default function Moves(props: { moves: move[], overallGameComment: string
 
                                 const isSelected = moveNumber === currentMoveNumber
 
-                                const rating = moves[currentMoveNumber].moveRating
+                                const rating = moves[currentMoveNumber]?.moveRating
 
                                 const prevRating = moves[currentMoveNumber - 1]?.moveRating
                                 const nextRating = moves[currentMoveNumber + 1]?.moveRating

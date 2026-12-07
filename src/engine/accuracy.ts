@@ -22,11 +22,14 @@ export interface AccuracyPoint {
     accuracy: number,
 }
 
+export type ratingEventCounts = Partial<Record<moveRating, number>>
+
 export interface AccuracyModel {
     total: { w: number, b: number },
     phases: accuracyPhases,
     series: { w: AccuracyPoint[], b: AccuracyPoint[] },
     rated: { w: number, b: number },
+    events: { w: ratingEventCounts, b: ratingEventCounts },
 }
 
 export const MIN_RATED_MOVES = 3
@@ -38,6 +41,37 @@ const ACCURACY_SCALE = 103.1668
 const ACCURACY_DECAY = 0.04354
 const ACCURACY_OFFSET = 3.1669
 const MISSED_MATE_ACCURACY_CAP = 55
+
+// Game rating calibration. Accuracy sets the base of the scale (75% accuracy is
+// around 750 Elo) and the moves actually played move it up or down: brilliants
+// and great moves reward, basic moves cost a little, and mistakes, blunders and
+// critical moves are punished hard.
+export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
+    terminalBrilliant: 190,
+    tacticalBrilliant: 175,
+    genius: 160,
+    great: 35,
+    bestFork: 10,
+    bestPin: 10,
+    best: 8,
+    good: 0,
+    book: 0,
+    forced: 0,
+    basic: -15,
+    mistake: -50,
+    blunder: -120,
+    critical: -170,
+}
+
+const MAX_RATING_BONUS = 400
+const MAX_RATING_PENALTY = 700
+const BASE_ACCURACY_ANCHOR = 75
+const BASE_ELO_ANCHOR = 750
+const BASE_ELO_GROWTH = 0.06
+const PRIOR_MOVES = 8
+const PRIOR_RATING = 800
+const MIN_ELO = 100
+const MAX_ELO = 3000
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), max)
@@ -174,6 +208,7 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
         w: { value: 0, weight: 0 },
         b: { value: 0, weight: 0 },
     }
+    const events: { w: ratingEventCounts, b: ratingEventCounts } = { w: {}, b: {} }
     const phases = emptyPhases()
 
     let currentPhase: 'opening' | 'middlegame' | 'endgame' = 'opening'
@@ -192,6 +227,9 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
         points[mover].push({ moveNumber: i, accuracy })
         weighted[mover].value += accuracy * weight
         weighted[mover].weight += weight
+
+        const moveRating = currentMove.moveRating
+        if (moveRating) events[mover][moveRating] = (events[mover][moveRating] ?? 0) + 1
 
         const board = new Chess(currentMove.fen).board()
 
@@ -220,21 +258,46 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
         phases,
         series: { w: smoothSeries(points.w), b: smoothSeries(points.b) },
         rated: { w: accuracyValues.w.length, b: accuracyValues.b.length },
+        events,
     }
 }
 
-export function accuracyToElo(accuracy: number, ratedMoves = 0) {
+function accuracyToBaseElo(accuracy: number) {
+    // Exponential curve anchored at 75% accuracy = 750 Elo, so every extra
+    // accuracy point is worth more the better the game already is.
+    const normalized = clamp(accuracy, 0, 100)
+    return BASE_ELO_ANCHOR * Math.exp(BASE_ELO_GROWTH * (normalized - BASE_ACCURACY_ANCHOR))
+}
+
+export function getRatingAdjustment(events: ratingEventCounts = {}) {
+    let bonus = 0
+    let penalty = 0
+
+    for (const [rating, count] of Object.entries(events)) {
+        const delta = RATING_EVENT_DELTAS[rating as moveRating] ?? 0
+        if (!delta || !count) continue
+
+        if (delta > 0) bonus += delta * count
+        else penalty += -delta * count
+    }
+
+    // Rewards and punishments are both capped so one wild game can't leave the
+    // scale entirely.
+    return Math.min(bonus, MAX_RATING_BONUS) - Math.min(penalty, MAX_RATING_PENALTY)
+}
+
+export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEventCounts = {}) {
     if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES) return 0
 
-    // Accuracy is a noisy estimate from a single game. Shrink short samples
-    // toward a neutral rating instead of presenting a 3000 for three moves.
-    const normalized = clamp(accuracy, 0, 100)
-    const estimate = 200 + 2700 / (1 + Math.exp(-(normalized - 78) / 10))
-    const priorMoves = 10
-    const priorRating = 1500
-    const rating = (estimate * ratedMoves + priorRating * priorMoves) / (ratedMoves + priorMoves)
+    const base = accuracyToBaseElo(accuracy)
 
-    return Math.round(rating / 25) * 25
+    // Accuracy from a single game is a noisy sample, so the base is shrunk
+    // toward the middle of the scale for short games. The moves that were
+    // actually played are facts, so they are applied on top in full.
+    const shrunkBase = (base * ratedMoves + PRIOR_RATING * PRIOR_MOVES) / (ratedMoves + PRIOR_MOVES)
+    const rating = shrunkBase + getRatingAdjustment(events)
+
+    return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }
 
 export function getRatingPhase(accuracy: number[]): { rating: moveRating | null, accuracy: string | null } {
