@@ -1,7 +1,6 @@
 import type { ReportSummary } from "@/engine/playerReport"
 import { MAX_REPORT_GAMES } from "@/engine/playerReport"
 import RatingSVG from "../svg/rating"
-import ReportCalendar from "./reportCalendar"
 import ReportTrend from "./reportTrend"
 import { capitalize, formatReportDate } from "./format"
 
@@ -44,12 +43,9 @@ export default function ReportResults(props: {
     dayLabel: string | null,
     capped: boolean,
     skipped: number,
-    calendarCounts: Record<string, number>,
-    selectedDay: string | null,
-    onSelectDay: (key: string) => void,
     onShowRange: () => void,
 }) {
-    const { summary, username, rangeLabel, dayLabel, capped, skipped, calendarCounts, selectedDay, onSelectDay, onShowRange } = props
+    const { summary, username, rangeLabel, dayLabel, capped, skipped, onShowRange } = props
     const { bestGame, record } = summary
 
     return (
@@ -96,8 +92,6 @@ export default function ReportResults(props: {
             </div>
 
             <ReportTrend games={summary.trend} />
-
-            <ReportCalendar counts={calendarCounts} selectedDay={selectedDay} onSelectDay={onSelectDay} />
 
             <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
                 <div className="vertical:col-span-2 bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">

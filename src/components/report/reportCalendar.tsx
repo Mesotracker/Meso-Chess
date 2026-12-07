@@ -41,8 +41,9 @@ export default function ReportCalendar(props: {
     counts: Record<string, number>,
     selectedDay: string | null,
     onSelectDay: (key: string) => void,
+    busy?: boolean,
 }) {
-    const { counts, selectedDay, onSelectDay } = props
+    const { counts, selectedDay, onSelectDay, busy } = props
 
     const months = useMemo(() => Array.from(new Set(Object.keys(counts).map(key => key.slice(0, 7)))).sort(), [counts])
     const [viewMonth, setViewMonth] = useState<string | null>(null)
@@ -76,7 +77,11 @@ export default function ReportCalendar(props: {
             <div className="flex flex-row flex-wrap justify-between items-start gap-2">
                 <div className="min-w-0">
                     <h2 className="font-extrabold text-lg text-foreground">Game calendar</h2>
-                    <p className="text-xs text-foregroundGrey">Standard games finished per day in the scanned months. Click a day to analyze it.</p>
+                    <p className="text-xs text-foregroundGrey">
+                        {busy
+                            ? "Standard games finished per day in the scanned months. Click a day once the scan finishes."
+                            : "Standard games finished per day in the scanned months. Click a day to analyze it."}
+                    </p>
                 </div>
                 <div className="flex flex-row items-center gap-1">
                     <button
@@ -120,7 +125,7 @@ export default function ReportCalendar(props: {
                         <button
                             key={key}
                             type="button"
-                            disabled={!count}
+                            disabled={!count || busy}
                             aria-pressed={selected}
                             aria-label={label}
                             title={label}

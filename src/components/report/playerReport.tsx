@@ -16,6 +16,7 @@ import {
 import type { ReportDay, ReportGame, ReportRange } from "@/engine/playerReport"
 import { prepareStockfish } from "@/engine/stockfish"
 import { getAproxMemory } from "@/engine/wasmChecks"
+import ReportCalendar from "./reportCalendar"
 import ReportResults from "./reportResults"
 import { formatReportDate, formatReportDayKey } from "./format"
 
@@ -327,6 +328,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Quick scan at depth {REPORT_DEPTH}. Up to {MAX_REPORT_GAMES} of the newest standard games are analyzed per report.
+                    A game calendar appears as soon as the scan finds games, so you can jump straight to a day.
                 </p>
             </form>
 
@@ -382,6 +384,10 @@ export default function PlayerReport() {
                 </div>
             ) : ""}
 
+            {Object.keys(calendarCounts).length > 0 ? (
+                <ReportCalendar counts={calendarCounts} selectedDay={activeDay?.key ?? null} onSelectDay={analyzeDay} busy={running} />
+            ) : ""}
+
             {status === "done" ? (
                 <ReportResults
                     summary={summary}
@@ -390,9 +396,6 @@ export default function PlayerReport() {
                     dayLabel={activeDay ? formatReportDayKey(activeDay.key) : null}
                     capped={capped}
                     skipped={skipped}
-                    calendarCounts={calendarCounts}
-                    selectedDay={activeDay?.key ?? null}
-                    onSelectDay={analyzeDay}
                     onShowRange={showRange}
                 />
             ) : ""}
