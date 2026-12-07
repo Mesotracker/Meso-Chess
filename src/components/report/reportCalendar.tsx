@@ -1,0 +1,150 @@
+"use client"
+
+import { useMemo, useState } from "react"
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+// Tints of the site's accent green (--backgroundBoxBoxHighlighted).
+const HEAT_COLORS = ["", "rgba(129, 182, 76, 0.16)", "rgba(129, 182, 76, 0.32)", "rgba(129, 182, 76, 0.46)", "rgba(129, 182, 76, 0.62)"]
+
+function pad(value: number) {
+    return `${value}`.padStart(2, "0")
+}
+
+function getMonthParts(month: string) {
+    const [year, monthNumber] = month.split("-").map(Number)
+    return { year, monthNumber }
+}
+
+function monthLabel(month: string) {
+    const { year, monthNumber } = getMonthParts(month)
+    return `${MONTH_NAMES[monthNumber - 1]} ${year}`
+}
+
+function dayLabel(month: string, day: number) {
+    const { year, monthNumber } = getMonthParts(month)
+    return `${MONTH_NAMES[monthNumber - 1]} ${day}, ${year}`
+}
+
+function monthStartOffset(month: string) {
+    const { year, monthNumber } = getMonthParts(month)
+    return (new Date(year, monthNumber - 1, 1).getDay() + 6) % 7
+}
+
+function monthLength(month: string) {
+    const { year, monthNumber } = getMonthParts(month)
+    return new Date(year, monthNumber, 0).getDate()
+}
+
+export default function ReportCalendar(props: {
+    counts: Record<string, number>,
+    selectedDay: string | null,
+    onSelectDay: (key: string) => void,
+}) {
+    const { counts, selectedDay, onSelectDay } = props
+
+    const months = useMemo(() => Array.from(new Set(Object.keys(counts).map(key => key.slice(0, 7)))).sort(), [counts])
+    const [viewMonth, setViewMonth] = useState<string | null>(null)
+
+    const selectedMonth = selectedDay?.slice(0, 7) ?? null
+    const fallbackMonth = selectedMonth && months.includes(selectedMonth) ? selectedMonth : months[months.length - 1]
+    const month = viewMonth && months.includes(viewMonth) ? viewMonth : fallbackMonth
+
+    if (!month) return null
+
+    const monthIndex = months.indexOf(month)
+    const totalGames = Object.values(counts).reduce((total, count) => total + count, 0)
+    const activeDays = Object.keys(counts).length
+    const maxCount = Math.max(1, ...Object.values(counts))
+    const days: (number | null)[] = []
+
+    for (let i = 0; i < monthStartOffset(month); i++) days.push(null)
+
+    const length = monthLength(month)
+    for (let day = 1; day <= length; day++) days.push(day)
+
+    while (days.length % 7 !== 0) days.push(null)
+
+    function changeMonth(offset: number) {
+        const next = months[monthIndex + offset]
+        if (next) setViewMonth(next)
+    }
+
+    return (
+        <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+            <div className="flex flex-row flex-wrap justify-between items-start gap-2">
+                <div className="min-w-0">
+                    <h2 className="font-extrabold text-lg text-foreground">Game calendar</h2>
+                    <p className="text-xs text-foregroundGrey">Standard games finished per day in the scanned months. Click a day to analyze it.</p>
+                </div>
+                <div className="flex flex-row items-center gap-1">
+                    <button
+                        type="button"
+                        onClick={() => changeMonth(-1)}
+                        disabled={monthIndex <= 0}
+                        aria-label="Previous month"
+                        className="h-8 w-8 flex items-center justify-center rounded-borderRoundness bg-backgroundBoxBox text-lg font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                        ‹
+                    </button>
+                    <span className="min-w-[130px] text-center text-sm font-bold text-foreground">{monthLabel(month)}</span>
+                    <button
+                        type="button"
+                        onClick={() => changeMonth(1)}
+                        disabled={monthIndex >= months.length - 1}
+                        aria-label="Next month"
+                        className="h-8 w-8 flex items-center justify-center rounded-borderRoundness bg-backgroundBoxBox text-lg font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                        ›
+                    </button>
+                </div>
+            </div>
+
+            <div className="w-full max-w-[520px] grid grid-cols-7 gap-1">
+                {WEEKDAYS.map(weekday => (
+                    <span key={weekday} className="text-center text-[10px] uppercase tracking-wide font-bold text-foregroundGrey">{weekday[0]}</span>
+                ))}
+                {days.map((day, index) => {
+                    if (day === null) return <span key={`empty-${index}`} className="aspect-square" />
+
+                    const key = `${month}-${pad(day)}`
+                    const count = counts[key] ?? 0
+                    const selected = selectedDay === key
+                    const level = count === 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((count / maxCount) * 4)))
+                    const label = count
+                        ? `${count} ${count === 1 ? "game" : "games"} on ${dayLabel(month, day)} · Analyze this day`
+                        : `No games on ${dayLabel(month, day)}`
+
+                    return (
+                        <button
+                            key={key}
+                            type="button"
+                            disabled={!count}
+                            aria-pressed={selected}
+                            aria-label={label}
+                            title={label}
+                            onClick={() => onSelectDay(key)}
+                            style={count ? { backgroundColor: HEAT_COLORS[level] } : undefined}
+                            className={`relative aspect-square min-w-0 rounded-borderRoundness p-1 flex flex-col justify-between text-left transition-[filter,box-shadow] disabled:cursor-default ${count ? "cursor-pointer hover:brightness-125" : "bg-backgroundBoxBox"} ${selected ? "ring-2 ring-foregroundHighlighted" : ""}`}
+                        >
+                            <span className={`text-[10px] leading-none font-bold ${count ? "text-foreground" : "text-foregroundGrey opacity-60"}`}>{day}</span>
+                            {count ? <span className="self-end text-sm vertical:text-base font-extrabold leading-none text-foregroundHighlighted">{count}</span> : ""}
+                        </button>
+                    )
+                })}
+            </div>
+
+            <div className="flex flex-row flex-wrap justify-between items-center gap-2 text-xs text-foregroundGrey">
+                <span>{activeDays} active {activeDays === 1 ? "day" : "days"} · {totalGames} {totalGames === 1 ? "game" : "games"} in the scanned months</span>
+                <span className="flex flex-row items-center gap-1" aria-hidden="true">
+                    Less
+                    {HEAT_COLORS.slice(1).map(color => (
+                        <span key={color} className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: color }} />
+                    ))}
+                    More
+                </span>
+            </div>
+        </div>
+    )
+}

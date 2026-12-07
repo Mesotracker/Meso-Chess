@@ -7,16 +7,17 @@ import {
     fetchReportGames,
     fetchReportOpenings,
     MAX_REPORT_GAMES,
+    reportDayFromKey,
     REPORT_DEPTH,
     REPORT_RANGES,
     ReportError,
     summarizeReport,
 } from "@/engine/playerReport"
-import type { ReportGame, ReportRange } from "@/engine/playerReport"
+import type { ReportDay, ReportGame, ReportRange } from "@/engine/playerReport"
 import { prepareStockfish } from "@/engine/stockfish"
 import { getAproxMemory } from "@/engine/wasmChecks"
 import ReportResults from "./reportResults"
-import { formatReportDate } from "./format"
+import { formatReportDate, formatReportDayKey } from "./format"
 
 type ReportStatus = "idle" | "fetching" | "starting" | "analyzing" | "done" | "empty"
 
@@ -28,6 +29,12 @@ interface CurrentGame {
     total: number,
     opponent: string,
     endTime: number,
+}
+
+interface RangeScan {
+    games: ReportGame[],
+    skipped: number,
+    capped: boolean,
 }
 
 function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
@@ -57,9 +64,12 @@ export default function PlayerReport() {
     const [skipped, setSkipped] = useState(0)
     const [capped, setCapped] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [calendarCounts, setCalendarCounts] = useState<Record<string, number>>({})
+    const [activeDay, setActiveDay] = useState<ReportDay | null>(null)
 
     const abortRef = useRef<AbortController | null>(null)
     const workerRef = useRef<Worker | null>(null)
+    const rangeScanRef = useRef<RangeScan | null>(null)
 
     const running = status === "fetching" || status === "starting" || status === "analyzing"
     const summary = useMemo(() => summarizeReport(games), [games])
@@ -96,21 +106,23 @@ export default function PlayerReport() {
         } catch { }
     }
 
-    async function runReport(e: FormEvent<HTMLFormElement>) {
-        e.preventDefault()
-
-        if (running) return
-
-        const player = username.trim()
+    async function startReport(player: string, reportRange: ReportRange, day: ReportDay | null) {
+        if (running || abortRef.current) return
 
         if (!player) {
             setError("Enter a Chess.com username.")
             return
         }
 
-        localStorage.setItem("reportUsername", player)
+        if (!day) {
+            localStorage.setItem("reportUsername", player)
+            rangeScanRef.current = null
+            setCalendarCounts({})
+        }
+
         setResultUsername(player)
-        setResultRange(range)
+        setResultRange(reportRange)
+        setActiveDay(day)
 
         setError(null)
         setGames([])
@@ -128,13 +140,15 @@ export default function PlayerReport() {
         let skippedGames = 0
 
         try {
-            const fetched = await fetchReportGames(player, range, controller.signal, setMessage)
+            const fetched = await fetchReportGames(player, reportRange, controller.signal, setMessage, day ?? undefined)
 
             if (!fetched.games.length) {
                 setStatus("empty")
                 setMessage("")
                 return
             }
+
+            if (!day) setCalendarCounts(fetched.dayCounts)
 
             setCapped(fetched.capped)
             setStatus("starting")
@@ -190,7 +204,15 @@ export default function PlayerReport() {
 
             setSkipped(skippedGames)
 
-            if (!analyzed.length) throw new ReportError("None of the games in this range could be analyzed. Try a different range or player.")
+            if (!analyzed.length) {
+                throw new ReportError(day
+                    ? `None of the games on ${formatReportDayKey(day.key)} could be analyzed. Try another day.`
+                    : "None of the games in this range could be analyzed. Try a different range or player.")
+            }
+
+            if (!day) {
+                rangeScanRef.current = { games: analyzed, skipped: skippedGames, capped: fetched.capped }
+            }
 
             setProgress(100)
             setMessage("")
@@ -217,6 +239,35 @@ export default function PlayerReport() {
                 worker.terminate()
             }
         }
+    }
+
+    function runReport(e: FormEvent<HTMLFormElement>) {
+        e.preventDefault()
+        void startReport(username.trim(), range, null)
+    }
+
+    function analyzeDay(key: string) {
+        if (running || !resultUsername) return
+        void startReport(resultUsername, resultRange, reportDayFromKey(key))
+    }
+
+    function showRange() {
+        if (running) return
+
+        const cached = rangeScanRef.current
+
+        if (!cached) {
+            void startReport(resultUsername, resultRange, null)
+            return
+        }
+
+        setActiveDay(null)
+        setGames(cached.games)
+        setSkipped(cached.skipped)
+        setCapped(cached.capped)
+        setProgress(100)
+        setError(null)
+        setStatus("done")
     }
 
     const barWidth = status === "analyzing" ? `${Math.max(1, progress)}%` : status === "starting" ? "12%" : "8%"
@@ -317,13 +368,33 @@ export default function PlayerReport() {
 
             {status === "empty" ? (
                 <div className="bg-backgroundBox rounded-borderRoundness p-6 flex flex-col gap-2 items-center text-center">
-                    <span className="font-extrabold text-xl">No standard games found</span>
-                    <span className="text-sm text-foregroundGrey">Try a longer time range or check that the username is spelled correctly.</span>
+                    <span className="font-extrabold text-xl">{activeDay ? "No games on this day" : "No standard games found"}</span>
+                    <span className="text-sm text-foregroundGrey">
+                        {activeDay
+                            ? `${formatReportDayKey(activeDay.key)} has no standard games in the scanned archives. Go back to the full range to pick another day.`
+                            : "Try a longer time range or check that the username is spelled correctly."}
+                    </span>
+                    {activeDay ? (
+                        <button type="button" onClick={showRange} className="mt-1 px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-sm font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors">
+                            Back to full range
+                        </button>
+                    ) : ""}
                 </div>
             ) : ""}
 
             {status === "done" ? (
-                <ReportResults summary={summary} username={resultUsername} rangeLabel={rangeLabel} capped={capped} skipped={skipped} />
+                <ReportResults
+                    summary={summary}
+                    username={resultUsername}
+                    rangeLabel={rangeLabel}
+                    dayLabel={activeDay ? formatReportDayKey(activeDay.key) : null}
+                    capped={capped}
+                    skipped={skipped}
+                    calendarCounts={calendarCounts}
+                    selectedDay={activeDay?.key ?? null}
+                    onSelectDay={analyzeDay}
+                    onShowRange={showRange}
+                />
             ) : ""}
         </div>
     )

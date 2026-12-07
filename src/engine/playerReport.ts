@@ -44,9 +44,16 @@ interface ChessComGame {
     black: ChessComPlayerSide,
 }
 
+export interface ReportDay {
+    key: string,
+    start: number,
+    end: number,
+}
+
 export interface FetchedReportGames {
     games: ChessComGame[],
     capped: boolean,
+    dayCounts: Record<string, number>,
 }
 
 export interface ReportBrilliants {
@@ -125,14 +132,29 @@ function getCutoff(range: ReportRange, now: number) {
     return now - days * 24 * 60 * 60 * 1000
 }
 
-function getMonthEnd(archiveUrl: string) {
+export function reportDayKey(timestamp: number) {
+    const date = new Date(timestamp)
+    const month = `${date.getMonth() + 1}`.padStart(2, "0")
+    const day = `${date.getDate()}`.padStart(2, "0")
+
+    return `${date.getFullYear()}-${month}-${day}`
+}
+
+export function reportDayFromKey(key: string): ReportDay {
+    const [year, month, day] = key.split("-").map(Number)
+    const start = new Date(year, month - 1, day).getTime()
+
+    return { key, start, end: new Date(year, month - 1, day + 1).getTime() }
+}
+
+function getMonthBounds(archiveUrl: string) {
     const parts = archiveUrl.split("/")
     const month = Number(parts[parts.length - 1])
     const year = Number(parts[parts.length - 2])
 
     if (!month || !year) return null
 
-    return Date.UTC(year, month, 1)
+    return { start: Date.UTC(year, month - 1, 1), end: Date.UTC(year, month, 1) }
 }
 
 function isStandardGame(game: ChessComGame) {
@@ -148,7 +170,7 @@ function getResult(game: ChessComGame, color: "w" | "b"): "win" | "loss" | "draw
     return "draw"
 }
 
-export async function fetchReportGames(username: string, range: ReportRange, signal: AbortSignal, onProgress?: (message: string) => void): Promise<FetchedReportGames> {
+export async function fetchReportGames(username: string, range: ReportRange, signal: AbortSignal, onProgress?: (message: string) => void, day?: ReportDay): Promise<FetchedReportGames> {
     const player = username.trim()
     if (!player) throw new ReportError("Enter a Chess.com username.")
 
@@ -158,15 +180,19 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     const archives = Array.isArray(archivesResponse.archives) ? archivesResponse.archives : []
 
     const cutoff = getCutoff(range, Date.now())
+    const windowStart = day ? day.start : cutoff
+    const windowEnd = day ? day.end : Infinity
+
     const relevant = archives.filter(archiveUrl => {
-        if (!cutoff) return true
-        const monthEnd = getMonthEnd(archiveUrl)
-        return monthEnd === null || monthEnd > cutoff
+        const bounds = getMonthBounds(archiveUrl)
+        if (bounds === null) return true
+        return bounds.end > windowStart && bounds.start < windowEnd
     })
 
-    if (!relevant.length) return { games: [], capped: false }
+    if (!relevant.length) return { games: [], capped: false, dayCounts: {} }
 
     const games: ChessComGame[] = []
+    const dayCounts: Record<string, number> = {}
     let monthsChecked = 0
 
     // Newest months first, stopping as soon as the report has enough games.
@@ -179,7 +205,15 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
 
         for (const game of monthGames) {
             if (!isStandardGame(game)) continue
-            if (cutoff && game.end_time * 1000 < cutoff) continue
+
+            const ended = game.end_time * 1000
+            if (ended < windowStart || ended >= windowEnd) continue
+
+            if (!day) {
+                const key = reportDayKey(ended)
+                dayCounts[key] = (dayCounts[key] ?? 0) + 1
+            }
+
             games.push(game)
         }
 
@@ -195,6 +229,7 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     return {
         games: selected,
         capped: sorted.length > MAX_REPORT_GAMES || monthsChecked < relevant.length,
+        dayCounts,
     }
 }
 

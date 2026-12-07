@@ -1,6 +1,7 @@
 import type { ReportSummary } from "@/engine/playerReport"
 import { MAX_REPORT_GAMES } from "@/engine/playerReport"
 import RatingSVG from "../svg/rating"
+import ReportCalendar from "./reportCalendar"
 import ReportTrend from "./reportTrend"
 import { capitalize, formatReportDate } from "./format"
 
@@ -36,8 +37,19 @@ function StatCard(props: { label: string, value: React.ReactNode, detail: string
     )
 }
 
-export default function ReportResults(props: { summary: ReportSummary, username: string, rangeLabel: string, capped: boolean, skipped: number }) {
-    const { summary, username, rangeLabel, capped, skipped } = props
+export default function ReportResults(props: {
+    summary: ReportSummary,
+    username: string,
+    rangeLabel: string,
+    dayLabel: string | null,
+    capped: boolean,
+    skipped: number,
+    calendarCounts: Record<string, number>,
+    selectedDay: string | null,
+    onSelectDay: (key: string) => void,
+    onShowRange: () => void,
+}) {
+    const { summary, username, rangeLabel, dayLabel, capped, skipped, calendarCounts, selectedDay, onSelectDay, onShowRange } = props
     const { bestGame, record } = summary
 
     return (
@@ -46,10 +58,17 @@ export default function ReportResults(props: { summary: ReportSummary, username:
                 <div className="min-w-0">
                     <h2 className="text-2xl font-extrabold text-foreground break-words">{username}</h2>
                     <p className="text-sm text-foregroundGrey">
-                        {rangeLabel} · {summary.games.length} standard games scanned{capped ? ` (most recent ${MAX_REPORT_GAMES})` : ""}
+                        {dayLabel
+                            ? `${dayLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
+                            : `${rangeLabel} · ${summary.games.length} standard games scanned${capped ? ` (most recent ${MAX_REPORT_GAMES})` : ""}`}
                     </p>
                 </div>
-                <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" target="_blank" rel="noreferrer" href={`https://www.chess.com/member/${encodeURIComponent(username)}`}>Chess.com profile ↗</a>
+                <div className="flex flex-row flex-wrap items-center gap-3">
+                    {dayLabel ? (
+                        <button type="button" onClick={onShowRange} className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline">← Back to {rangeLabel}</button>
+                    ) : ""}
+                    <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" target="_blank" rel="noreferrer" href={`https://www.chess.com/member/${encodeURIComponent(username)}`}>Chess.com profile ↗</a>
+                </div>
             </div>
 
             <div className="grid grid-cols-2 vertical:grid-cols-4 gap-3">
@@ -77,6 +96,8 @@ export default function ReportResults(props: { summary: ReportSummary, username:
             </div>
 
             <ReportTrend games={summary.trend} />
+
+            <ReportCalendar counts={calendarCounts} selectedDay={selectedDay} onSelectDay={onSelectDay} />
 
             <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
                 <div className="vertical:col-span-2 bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
