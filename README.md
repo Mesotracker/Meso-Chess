@@ -1,8 +1,8 @@
-# Brilliant Chess
+# MESO Chess
 
 ![screenshot](images/screenshot.png)
 
-[**Brilliant Chess**](https://wdeloo.github.io/Brilliant-Chess) is a **free** **open source** app to analyze chess games in a similar way **Chess.com** does.
+[**MESO Chess**](https://mesotracker.github.io/Meso-Chess/) is a **free** **open source** app to analyze chess games in a similar way **Chess.com** does.
 
 
 

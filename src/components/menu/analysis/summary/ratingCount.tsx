@@ -38,8 +38,8 @@ export default function RatingCount(props: { moves: move[] }) {
                             <span className={`font-bold text-foregroundGrey ${isChild ? 'text-sm mobile:text-base' : 'text-base'} truncate`}>{row.label}</span>
                         </div>
                         <div className="flex flex-row text-xl font-extrabold w-fit shrink-0">
-                            <span className={`reduceSummary:w-[81px] mobile:w-[38px] w-[30px] text-left ${row.textClass}`}>{getCount(row, 'w')}</span>
-                            <span className={`reduceSummary:w-[81px] mobile:w-[38px] w-[30px] text-right ${row.textClass}`}>{getCount(row, 'b')}</span>
+                            <span className="reduceSummary:w-[81px] mobile:w-[38px] w-[30px] text-left text-white">{getCount(row, 'w')}</span>
+                            <span className="reduceSummary:w-[81px] mobile:w-[38px] w-[30px] text-right text-white">{getCount(row, 'b')}</span>
                         </div>
                     </div>
                 )

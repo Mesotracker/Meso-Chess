@@ -300,6 +300,28 @@ export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEv
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }
 
+export const SKILL_LEVELS = ["Novice", "Beginner", "Intermediate", "Club", "Advanced", "Candidate Master", "Grandmaster", "Super Grandmaster"] as const
+
+export type skillLevel = typeof SKILL_LEVELS[number]
+
+// The game rating is mapped onto chess skill labels in 300-point bands. The
+// top titles stay rare: a game has to be close to flawless to read as a
+// grandmaster, which is what the accuracy anchor and move events produce.
+const SKILL_BANDS: { level: skillLevel, minElo: number }[] = [
+    { level: "Super Grandmaster", minElo: 2500 },
+    { level: "Grandmaster", minElo: 2100 },
+    { level: "Candidate Master", minElo: 1800 },
+    { level: "Advanced", minElo: 1500 },
+    { level: "Club", minElo: 1200 },
+    { level: "Intermediate", minElo: 900 },
+    { level: "Beginner", minElo: 600 },
+    { level: "Novice", minElo: 0 },
+]
+
+export function getSkillLevel(elo: number): skillLevel {
+    return SKILL_BANDS.find(band => elo >= band.minElo)?.level ?? "Novice"
+}
+
 export function getRatingPhase(accuracy: number[]): { rating: moveRating | null, accuracy: string | null } {
     if (accuracy.length < MIN_RATED_MOVES) return { rating: null, accuracy: null }
 

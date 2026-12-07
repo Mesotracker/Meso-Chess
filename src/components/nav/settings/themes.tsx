@@ -1,7 +1,7 @@
 import { ConfigContext } from "@/context/config"
 import { useContext, useEffect } from "react"
 
-type boardThemeLabel = "Green" | "Brown" | "Blue" | "Gray" | "Red" | "Purple" | "Orange"
+type boardThemeLabel = "Green" | "Brown" | "Blue" | "Gray" | "Red" | "Purple" | "Orange" | "Ocean" | "Mint" | "Rose" | "Sand" | "Midnight" | "Marble" | "Coral"
 
 interface boardTheme {
     label: boardThemeLabel,
@@ -18,6 +18,13 @@ export const boardThemes: boardTheme[] = [
     { label: "Red", black: "#ba5546", white: "#f0d8bf", highlight: "#f8f893" },
     { label: "Purple", black: "#8877b7", white: "#efefef", highlight: "#7dacc9" },
     { label: "Orange", black: "#d08b18", white: "#fce4b2", highlight: "#ffff33" },
+    { label: "Ocean", black: "#2f7f8f", white: "#d9eef2", highlight: "#4de1ff" },
+    { label: "Mint", black: "#6fae8f", white: "#e4f4e8", highlight: "#9bffb0" },
+    { label: "Rose", black: "#b9747f", white: "#f8e6e6", highlight: "#ff9fb6" },
+    { label: "Sand", black: "#c9a86a", white: "#f6eedb", highlight: "#ffd97d" },
+    { label: "Midnight", black: "#39456b", white: "#c8d3e8", highlight: "#8ab4ff" },
+    { label: "Marble", black: "#9aa0a6", white: "#f4f4f4", highlight: "#c9d1ff" },
+    { label: "Coral", black: "#d97a63", white: "#ffe9dd", highlight: "#ffb38a" },
 ]
 
 export default function Themes() {

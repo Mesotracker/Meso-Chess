@@ -1,10 +1,10 @@
 import { players } from "@/context/analyze";
-import { MIN_RATED_MOVES } from "@/engine/accuracy";
+import { accuracyToElo, getSkillLevel, MIN_RATED_MOVES, ratingEventCounts } from "@/engine/accuracy";
 import Profile from "../../../svg/profile";
 import RatingBox from "./ratingBox";
 
-export default function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number } }) {
-    const { players, accuracy, rated } = props
+export default function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number }, events: { w: ratingEventCounts, b: ratingEventCounts } }) {
+    const { players, accuracy, rated, events } = props
 
     function displayAccuracy(value: number, count: number) {
         if (count < MIN_RATED_MOVES) return '-'
@@ -15,6 +15,18 @@ export default function PlayersAccuracy(props: { reducedSummary: boolean, player
         if (count < MIN_RATED_MOVES) return 'Not enough rated moves'
         return `${count} rated moves`
     }
+
+    function displaySkill(value: number, count: number, ratingEvents: ratingEventCounts) {
+        if (count < MIN_RATED_MOVES) return { level: '-', title: accuracyTitle(count) }
+
+        const elo = accuracyToElo(value, count, ratingEvents)
+        const level = getSkillLevel(elo)
+
+        return { level, title: `${level} · game rating ${elo} Elo` }
+    }
+
+    const whiteSkill = displaySkill(accuracy.w, rated.w, events.w)
+    const blackSkill = displaySkill(accuracy.b, rated.b, events.b)
 
     return (
         <div className="w-[85%] flex flex-col items-end gap-3">
@@ -38,6 +50,17 @@ export default function PlayersAccuracy(props: { reducedSummary: boolean, player
                 <div className="flex flex-row reduceSummary:w-[262px] w-[160px] justify-between">
                     <RatingBox fontSize={props.reducedSummary ? 18 : undefined} width={props.reducedSummary ? 64 : undefined} paddingY={props.reducedSummary ? 4 : undefined} title={accuracyTitle(rated.w)} white>{displayAccuracy(accuracy.w, rated.w)}</RatingBox>
                     <RatingBox fontSize={props.reducedSummary ? 18 : undefined} width={props.reducedSummary ? 64 : undefined} paddingY={props.reducedSummary ? 4 : undefined} title={accuracyTitle(rated.b)}>{displayAccuracy(accuracy.b, rated.b)}</RatingBox>
+                </div>
+            </div>
+            <div className="flex flex-row w-full justify-between items-center">
+                <span className="font-bold text-foregroundGrey reduceSummary:text-lg text-base">Skill</span>
+                <div className="flex flex-row reduceSummary:w-[262px] w-[160px] justify-between">
+                    <div className="reduceSummary:w-20 w-16 flex justify-center text-center">
+                        <span title={whiteSkill.title} className="text-xs reduceSummary:text-sm font-extrabold leading-tight text-foreground">{whiteSkill.level}</span>
+                    </div>
+                    <div className="reduceSummary:w-20 w-16 flex justify-center text-center">
+                        <span title={blackSkill.title} className="text-xs reduceSummary:text-sm font-extrabold leading-tight text-foreground">{blackSkill.level}</span>
+                    </div>
                 </div>
             </div>
         </div>

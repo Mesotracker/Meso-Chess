@@ -75,7 +75,7 @@ export default function Nav() {
                 <div ref={topLinksRef} className="flex navTop:flex-col flex-row">
                     <Link draggable={false} onMouseEnter={() => setOpenedMenu(null)} href="/" className="flex flex-row gap-1 font-extrabold text-xl navTop:p-3 p-1.5 transition-colors hover:bg-backgroundBoxHover hover:text-foregroundHighlighted">
                         <Image draggable={false} height={30} width={30} alt="logo" src={`${process.env.NEXT_PUBLIC_BASE_PATH}/images/logo.svg`} className="navTop:mt-[-2px]" />
-                        <div className="h-fit w-fit reduceNav:block hidden">Brilliant<span className="text-sm font-light">Chess</span></div>
+                        <div className="h-fit w-fit reduceNav:block hidden">MESO<span className="text-sm font-light"> chess</span></div>
                     </Link>
                     {topLinks.map((link, i) => {
                         return (
