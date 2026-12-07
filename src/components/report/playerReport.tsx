@@ -1,10 +1,11 @@
 "use client"
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
     analyzeReportGame,
     createReportEngine,
     fetchReportGames,
+    fetchReportMonthDayCounts,
     fetchReportOpenings,
     MAX_REPORT_GAMES,
     reportDayFromKey,
@@ -13,7 +14,7 @@ import {
     ReportError,
     summarizeReport,
 } from "@/engine/playerReport"
-import type { ReportDay, ReportGame, ReportRange } from "@/engine/playerReport"
+import type { ReportArchive, ReportDay, ReportGame, ReportRange } from "@/engine/playerReport"
 import { prepareStockfish } from "@/engine/stockfish"
 import { getAproxMemory } from "@/engine/wasmChecks"
 import ReportCalendar from "./reportCalendar"
@@ -65,16 +66,57 @@ export default function PlayerReport() {
     const [skipped, setSkipped] = useState(0)
     const [capped, setCapped] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [calendarArchives, setCalendarArchives] = useState<ReportArchive[]>([])
     const [calendarCounts, setCalendarCounts] = useState<Record<string, number>>({})
+    const [calendarLoaded, setCalendarLoaded] = useState<Record<string, boolean>>({})
+    const [calendarLoadingMonth, setCalendarLoadingMonth] = useState<string | null>(null)
+    const [calendarFailedMonth, setCalendarFailedMonth] = useState<string | null>(null)
     const [activeDay, setActiveDay] = useState<ReportDay | null>(null)
 
     const abortRef = useRef<AbortController | null>(null)
     const workerRef = useRef<Worker | null>(null)
     const rangeScanRef = useRef<RangeScan | null>(null)
+    const calendarAbortRef = useRef<AbortController | null>(null)
+    const calendarRequestRef = useRef<string | null>(null)
 
     const running = status === "fetching" || status === "starting" || status === "analyzing"
     const summary = useMemo(() => summarizeReport(games), [games])
     const rangeLabel = REPORT_RANGES.find(option => option.id === resultRange)?.label ?? "Selected range"
+    const calendarMonths = useMemo(() => calendarArchives.map(archive => archive.month), [calendarArchives])
+
+    const loadCalendarMonth = useCallback((month: string) => {
+        if (calendarRequestRef.current === month) return
+
+        const archive = calendarArchives.find(entry => entry.month === month)
+        if (!archive) return
+
+        calendarAbortRef.current?.abort()
+        const controller = new AbortController()
+        calendarAbortRef.current = controller
+        calendarRequestRef.current = month
+
+        setCalendarLoadingMonth(month)
+        setCalendarFailedMonth(null)
+
+        void fetchReportMonthDayCounts(archive, controller.signal)
+            .then(dayCounts => {
+                setCalendarCounts(previous => {
+                    const merged = { ...previous }
+                    for (const [key, count] of Object.entries(dayCounts)) merged[key] = (merged[key] ?? 0) + count
+                    return merged
+                })
+                setCalendarLoaded(previous => ({ ...previous, [month]: true }))
+            })
+            .catch(() => {
+                if (controller.signal.aborted) return
+                setCalendarLoaded(previous => ({ ...previous, [month]: true }))
+                setCalendarFailedMonth(month)
+            })
+            .finally(() => {
+                if (calendarRequestRef.current === month) calendarRequestRef.current = null
+                setCalendarLoadingMonth(current => current === month ? null : current)
+            })
+    }, [calendarArchives])
 
     useEffect(() => {
         const savedUsername = localStorage.getItem("reportUsername")
@@ -87,6 +129,7 @@ export default function PlayerReport() {
     useEffect(() => {
         return () => {
             abortRef.current?.abort()
+            calendarAbortRef.current?.abort()
             workerRef.current?.terminate()
         }
     }, [])
@@ -118,7 +161,13 @@ export default function PlayerReport() {
         if (!day) {
             localStorage.setItem("reportUsername", player)
             rangeScanRef.current = null
+            calendarAbortRef.current?.abort()
+            calendarRequestRef.current = null
+            setCalendarArchives([])
             setCalendarCounts({})
+            setCalendarLoaded({})
+            setCalendarLoadingMonth(null)
+            setCalendarFailedMonth(null)
         }
 
         setResultUsername(player)
@@ -143,13 +192,13 @@ export default function PlayerReport() {
         try {
             const fetched = await fetchReportGames(player, reportRange, controller.signal, setMessage, day ?? undefined)
 
+            if (!day) setCalendarArchives(fetched.archives)
+
             if (!fetched.games.length) {
                 setStatus("empty")
                 setMessage("")
                 return
             }
-
-            if (!day) setCalendarCounts(fetched.dayCounts)
 
             setCapped(fetched.capped)
             setStatus("starting")
@@ -328,7 +377,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Quick scan at depth {REPORT_DEPTH}. Up to {MAX_REPORT_GAMES} of the newest standard games are analyzed per report.
-                    A game calendar appears as soon as the scan finds games, so you can jump straight to a day.
+                    A game calendar appears once the scan starts, and you can browse back through every archived month.
                 </p>
             </form>
 
@@ -384,8 +433,18 @@ export default function PlayerReport() {
                 </div>
             ) : ""}
 
-            {Object.keys(calendarCounts).length > 0 ? (
-                <ReportCalendar counts={calendarCounts} selectedDay={activeDay?.key ?? null} onSelectDay={analyzeDay} busy={running} />
+            {calendarMonths.length > 0 ? (
+                <ReportCalendar
+                    months={calendarMonths}
+                    counts={calendarCounts}
+                    loadedMonths={calendarLoaded}
+                    loadingMonth={calendarLoadingMonth}
+                    failedMonth={calendarFailedMonth}
+                    onLoadMonth={loadCalendarMonth}
+                    selectedDay={activeDay?.key ?? null}
+                    onSelectDay={analyzeDay}
+                    busy={running}
+                />
             ) : ""}
 
             {status === "done" ? (

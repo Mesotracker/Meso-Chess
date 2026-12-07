@@ -50,10 +50,15 @@ export interface ReportDay {
     end: number,
 }
 
+export interface ReportArchive {
+    month: string,
+    url: string,
+}
+
 export interface FetchedReportGames {
     games: ChessComGame[],
     capped: boolean,
-    dayCounts: Record<string, number>,
+    archives: ReportArchive[],
 }
 
 export interface ReportBrilliants {
@@ -157,6 +162,44 @@ function getMonthBounds(archiveUrl: string) {
     return { start: Date.UTC(year, month - 1, 1), end: Date.UTC(year, month, 1) }
 }
 
+function archiveMonthKey(archiveUrl: string) {
+    const parts = archiveUrl.split("/")
+    const month = Number(parts[parts.length - 1])
+    const year = Number(parts[parts.length - 2])
+
+    if (!month || !year) return null
+
+    return `${year}-${`${month}`.padStart(2, "0")}`
+}
+
+async function fetchReportArchives(player: string, signal: AbortSignal): Promise<ReportArchive[]> {
+    const response = await fetchJson<{ archives: string[] }>(`${CHESS_COM_API}/player/${encodeURIComponent(player)}/games/archives`, signal)
+    const urls = Array.isArray(response.archives) ? response.archives : []
+    const archives: ReportArchive[] = []
+
+    for (const url of urls) {
+        const month = archiveMonthKey(url)
+        if (month) archives.push({ month, url })
+    }
+
+    return archives.sort((a, b) => a.month.localeCompare(b.month))
+}
+
+export async function fetchReportMonthDayCounts(archive: ReportArchive, signal: AbortSignal): Promise<Record<string, number>> {
+    const response = await fetchJson<{ games: ChessComGame[] }>(archive.url, signal)
+    const games = Array.isArray(response.games) ? response.games : []
+    const counts: Record<string, number> = {}
+
+    for (const game of games) {
+        if (!isStandardGame(game)) continue
+
+        const key = reportDayKey(game.end_time * 1000)
+        counts[key] = (counts[key] ?? 0) + 1
+    }
+
+    return counts
+}
+
 function isStandardGame(game: ChessComGame) {
     return game.rules === "chess" && Boolean(game.pgn) && Boolean(game.white?.username) && Boolean(game.black?.username)
 }
@@ -176,23 +219,21 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
 
     onProgress?.("Fetching game archives…")
 
-    const archivesResponse = await fetchJson<{ archives: string[] }>(`${CHESS_COM_API}/player/${encodeURIComponent(player)}/games/archives`, signal)
-    const archives = Array.isArray(archivesResponse.archives) ? archivesResponse.archives : []
+    const archives = await fetchReportArchives(player, signal)
 
     const cutoff = getCutoff(range, Date.now())
     const windowStart = day ? day.start : cutoff
     const windowEnd = day ? day.end : Infinity
 
-    const relevant = archives.filter(archiveUrl => {
-        const bounds = getMonthBounds(archiveUrl)
+    const relevant = archives.filter(archive => {
+        const bounds = getMonthBounds(archive.url)
         if (bounds === null) return true
         return bounds.end > windowStart && bounds.start < windowEnd
     })
 
-    if (!relevant.length) return { games: [], capped: false, dayCounts: {} }
+    if (!relevant.length) return { games: [], capped: false, archives }
 
     const games: ChessComGame[] = []
-    const dayCounts: Record<string, number> = {}
     let monthsChecked = 0
 
     // Newest months first, stopping as soon as the report has enough games.
@@ -200,7 +241,7 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     for (let i = relevant.length - 1; i >= 0; i--) {
         throwIfAborted(signal)
 
-        const archive = await fetchJson<{ games: ChessComGame[] }>(relevant[i], signal)
+        const archive = await fetchJson<{ games: ChessComGame[] }>(relevant[i].url, signal)
         const monthGames = Array.isArray(archive.games) ? archive.games : []
 
         for (const game of monthGames) {
@@ -208,11 +249,6 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
 
             const ended = game.end_time * 1000
             if (ended < windowStart || ended >= windowEnd) continue
-
-            if (!day) {
-                const key = reportDayKey(ended)
-                dayCounts[key] = (dayCounts[key] ?? 0) + 1
-            }
 
             games.push(game)
         }
@@ -229,7 +265,7 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     return {
         games: selected,
         capped: sorted.length > MAX_REPORT_GAMES || monthsChecked < relevant.length,
-        dayCounts,
+        archives,
     }
 }
 

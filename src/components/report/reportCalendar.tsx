@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -37,27 +37,7 @@ function monthLength(month: string) {
     return new Date(year, monthNumber, 0).getDate()
 }
 
-export default function ReportCalendar(props: {
-    counts: Record<string, number>,
-    selectedDay: string | null,
-    onSelectDay: (key: string) => void,
-    busy?: boolean,
-}) {
-    const { counts, selectedDay, onSelectDay, busy } = props
-
-    const months = useMemo(() => Array.from(new Set(Object.keys(counts).map(key => key.slice(0, 7)))).sort(), [counts])
-    const [viewMonth, setViewMonth] = useState<string | null>(null)
-
-    const selectedMonth = selectedDay?.slice(0, 7) ?? null
-    const fallbackMonth = selectedMonth && months.includes(selectedMonth) ? selectedMonth : months[months.length - 1]
-    const month = viewMonth && months.includes(viewMonth) ? viewMonth : fallbackMonth
-
-    if (!month) return null
-
-    const monthIndex = months.indexOf(month)
-    const totalGames = Object.values(counts).reduce((total, count) => total + count, 0)
-    const activeDays = Object.keys(counts).length
-    const maxCount = Math.max(1, ...Object.values(counts))
+function getDays(month: string) {
     const days: (number | null)[] = []
 
     for (let i = 0; i < monthStartOffset(month); i++) days.push(null)
@@ -67,20 +47,60 @@ export default function ReportCalendar(props: {
 
     while (days.length % 7 !== 0) days.push(null)
 
+    return days
+}
+
+export default function ReportCalendar(props: {
+    months: string[],
+    counts: Record<string, number>,
+    loadedMonths: Record<string, boolean>,
+    loadingMonth: string | null,
+    failedMonth: string | null,
+    onLoadMonth: (month: string) => void,
+    selectedDay: string | null,
+    onSelectDay: (key: string) => void,
+    busy?: boolean,
+}) {
+    const { months, counts, loadedMonths, loadingMonth, failedMonth, onLoadMonth, selectedDay, onSelectDay, busy } = props
+
+    const [viewMonth, setViewMonth] = useState<string | null>(null)
+
+    const selectedMonth = selectedDay?.slice(0, 7) ?? null
+    const fallbackMonth = selectedMonth && months.includes(selectedMonth) ? selectedMonth : months[months.length - 1]
+    const month = viewMonth && months.includes(viewMonth) ? viewMonth : fallbackMonth
+
+    const loaded = month ? Boolean(loadedMonths[month]) : false
+    const loading = month !== null && loadingMonth === month
+    const failed = month !== null && failedMonth === month
+
+    useEffect(() => {
+        if (!month || loaded || loading || failed) return
+        onLoadMonth(month)
+    }, [month, loaded, loading, failed, onLoadMonth])
+
+    if (!month) return null
+
+    const monthIndex = months.indexOf(month)
+    const days = getDays(month)
+    const dayCounts = days.map(day => day === null ? 0 : counts[`${month}-${pad(day)}`] ?? 0)
+    const totalGames = dayCounts.reduce((total, count) => total + count, 0)
+    const activeDays = dayCounts.filter(count => count > 0).length
+    const maxCount = Math.max(1, ...dayCounts)
+
     function changeMonth(offset: number) {
         const next = months[monthIndex + offset]
         if (next) setViewMonth(next)
     }
 
     return (
-        <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+        <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3" aria-busy={loading}>
             <div className="flex flex-row flex-wrap justify-between items-start gap-2">
                 <div className="min-w-0">
                     <h2 className="font-extrabold text-lg text-foreground">Game calendar</h2>
                     <p className="text-xs text-foregroundGrey">
                         {busy
-                            ? "Standard games finished per day in the scanned months. Click a day once the scan finishes."
-                            : "Standard games finished per day in the scanned months. Click a day to analyze it."}
+                            ? "Standard games finished per day in the shown month. Click a day once the scan finishes."
+                            : "Standard games finished per day in the shown month. Click a day to analyze it, or browse earlier months with the arrows."}
                     </p>
                 </div>
                 <div className="flex flex-row items-center gap-1">
@@ -106,7 +126,7 @@ export default function ReportCalendar(props: {
                 </div>
             </div>
 
-            <div className="w-full max-w-[520px] grid grid-cols-7 gap-1">
+            <div className={`w-full max-w-[520px] grid grid-cols-7 gap-1 transition-opacity ${loading ? "opacity-60" : ""}`}>
                 {WEEKDAYS.map(weekday => (
                     <span key={weekday} className="text-center text-[10px] uppercase tracking-wide font-bold text-foregroundGrey">{weekday[0]}</span>
                 ))}
@@ -125,7 +145,7 @@ export default function ReportCalendar(props: {
                         <button
                             key={key}
                             type="button"
-                            disabled={!count || busy}
+                            disabled={!loaded || !count || busy}
                             aria-pressed={selected}
                             aria-label={label}
                             title={label}
@@ -141,7 +161,25 @@ export default function ReportCalendar(props: {
             </div>
 
             <div className="flex flex-row flex-wrap justify-between items-center gap-2 text-xs text-foregroundGrey">
-                <span>{activeDays} active {activeDays === 1 ? "day" : "days"} · {totalGames} {totalGames === 1 ? "game" : "games"} in the scanned months</span>
+                {loading || (!loaded && !failed) ? (
+                    <span className="flex flex-row items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full bg-backgroundBoxBoxHighlighted animate-pulse" />
+                        Loading {monthLabel(month)} games…
+                    </span>
+                ) : failed ? (
+                    <span className="flex flex-row flex-wrap items-center gap-2">
+                        Chess.com did not return {monthLabel(month)}.
+                        <button
+                            type="button"
+                            onClick={() => onLoadMonth(month)}
+                            className="font-bold text-foregroundHighlighted underline underline-offset-2"
+                        >
+                            Retry
+                        </button>
+                    </span>
+                ) : (
+                    <span>{activeDays} active {activeDays === 1 ? "day" : "days"} · {totalGames} {totalGames === 1 ? "game" : "games"} in {monthLabel(month)}</span>
+                )}
                 <span className="flex flex-row items-center gap-1" aria-hidden="true">
                     Less
                     {HEAT_COLORS.slice(1).map(color => (
