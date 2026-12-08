@@ -99,7 +99,8 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
         const advantage = move.previousStaticEvals?.[0] ?? ['cp', "0"]
         const whiteMoving = moveNumber % 2 === 0
 
-        const advantageAmount = Number(advantage[1]) * (whiteMoving ? 1 : -1)
+        const parsedAdvantage = Number(advantage[1])
+        const advantageAmount = (Number.isFinite(parsedAdvantage) ? parsedAdvantage : 0) * (whiteMoving ? 1 : -1)
 
         const rawPercent = ((advantageAmount - OLD_PERCENTS[0]) * (NEW_PERCENTS[1] - NEW_PERCENTS[0])) / (OLD_PERCENTS[1] - OLD_PERCENTS[0]) + NEW_PERCENTS[0]
         let percent
@@ -124,21 +125,24 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
     const lastBookMove = getLastBookMove(moves)
     const currentRating = moves[moveNumber]?.moveRating
     const strokeColor = currentRating && currentRating !== 'forced' ? importantCssVar(currentRating) : 'foregroundGrey'
+    const hasChartPath = totalMoves > 0
 
     return (
         <svg onClick={changeMoveNumber} onMouseMove={hoverMove} onMouseLeave={() => setHoveredMove(NaN)} width={size.width} height={size.height} className="bg-evaluationBarBlack rounded-borderRoundness">
-            <path fill="#ffffff"
-                d={`M 0 ${size.height * 0.5} ${moves.map((move, moveNumber) => {
-                    const xRelation = getMoveX(moveNumber, totalMoves)
-                    const yRelation = 1 - getMoveY(move, moveNumber)
+            {hasChartPath ? (
+                <path fill="#ffffff"
+                    d={`M 0 ${size.height * 0.5} ${moves.map((move, moveNumber) => {
+                        const xRelation = getMoveX(moveNumber, totalMoves)
+                        const yRelation = 1 - getMoveY(move, moveNumber)
 
-                    const x = size.width * xRelation
-                    const y = size.height * yRelation
+                        const x = size.width * xRelation
+                        const y = size.height * yRelation
 
-                    return `L ${x} ${y}`
-                }).join(" ")
-                    } L ${size.width} ${size.height} L 0 ${size.height}`}
-            />
+                        return `L ${x} ${y}`
+                    }).join(" ")
+                        } L ${size.width} ${size.height} L 0 ${size.height}`}
+                />
+            ) : ''}
             <line x1={0} y1={size.height / 2} x2={size.width} y2={size.height / 2} className="stroke-foregroundGrey opacity-75 stroke-2" />
             { isNaN(hoveredMoveX) ? '' : <line x1={hoveredMoveX} y1={size.height} x2={hoveredMoveX} y2={0} className="stroke-foregroundGrey opacity-50 stroke-2" /> }
             { isNaN(moveNumberX) ? '' : <line style={{display: !moveNumber ? 'none' : '', stroke: `var(--${strokeColor})`}} x1={moveNumberX} y1={size.height} x2={moveNumberX} y2={0} className="stroke-[4px]" /> }
@@ -150,6 +154,8 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
 
                 const x = size.width * xRelation
                 const y = size.height * yRelation
+
+                if (!Number.isFinite(x) || !Number.isFinite(y)) return
 
                 return <circle key={i} style={{fill: `var(--${move.color ?? strokeColor})`}} cx={x} cy={y} r={5} />
             }) }
