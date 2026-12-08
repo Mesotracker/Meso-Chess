@@ -200,7 +200,10 @@ export default function ReportResults(props: {
                 </div>
             ) : ""}
 
-            <ReportTrend games={summary.trend} />
+            <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
+                <ReportTrend games={summary.trend} />
+                <ReportTrend games={summary.trend} metric="elo" />
+            </div>
 
             <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
                 <div className="vertical:col-span-2 bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">

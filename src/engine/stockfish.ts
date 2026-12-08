@@ -259,7 +259,7 @@ function formatStaticEval(evaluation: string) {
 async function getBestMove(program: Worker, depth: number, signal: AbortSignal): Promise<{ bestMove: square[], coronation?: PieceSymbol, staticEval: string[] }> {
     program.postMessage(`go depth ${depth}`)
 
-    let staticEval: string[]
+    let staticEval: string[] = ["cp", "0"]
     return new Promise((resolve, reject) => {
         function cleanUp() {
             program.removeEventListener('message', readMessage)
@@ -275,6 +275,14 @@ async function getBestMove(program: Worker, depth: number, signal: AbortSignal):
             if (bestMove) {
                 cleanUp()
                 resolve({ bestMove, coronation, staticEval })
+                return
+            }
+
+            // Terminal positions have no legal move, so Stockfish answers
+            // "bestmove (none)". Resolve instead of waiting forever.
+            if (typeof line === "string" && line.startsWith("bestmove")) {
+                cleanUp()
+                resolve({ bestMove: [], coronation: undefined, staticEval })
             }
         }
 
@@ -700,9 +708,11 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
     const castle = getCastle(move.san)
 
     let sacrifice, staticEval: string[], bestMove: square[] | undefined, forced, bestMoveCoronation
-    if (chess.isCheckmate()) {
+    if (chess.isGameOver()) {
+        // Checkmate is a win for the mover, while stalemate and other terminal
+        // draws are level. Terminal positions have no move to search either.
         sacrifice = false
-        staticEval = ["mate"]
+        staticEval = chess.isCheckmate() ? ["mate"] : ["cp", "0"]
         bestMove = undefined
         forced = false
         bestMoveCoronation = undefined
