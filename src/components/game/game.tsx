@@ -101,8 +101,11 @@ export default function Game() {
     const [tab, setTab] = analyzeContext.tab
     const [analyzeController, setAnalyzeController] = analyzeContext.analyzeController
     const [customLine, setCustomLine] = analyzeContext.customLine
-    const [returnedToNormalGame] = analyzeContext.returnedToNormalGame
+    const [returnedToNormalGame, setReturnedToNormalGame] = analyzeContext.returnedToNormalGame
     const [analyzingMove, setAnalyzingMove] = analyzeContext.analyzingMove
+    const [sandbox, setSandbox] = analyzeContext.sandbox
+    const [suggesting, setSuggesting] = analyzeContext.suggesting
+    const sandboxActions = analyzeContext.sandboxActions
     const [depth] = analyzeContext.depth
     const setMaterialAdvantage = analyzeContext.materialAdvantage[1]
 
@@ -124,12 +127,30 @@ export default function Game() {
 
     const analyzingMoveRef = useRef<boolean>(analyzingMove)
 
+    const sandboxSessionRef = useRef(0)
+    const sandboxRef = useRef(sandbox)
+    const currentFenRef = useRef<string | undefined>(undefined)
+
     const { previousMove, move, nextMove } = getMoves(game, moveNumber, customLine, returnedToNormalGame)
     const shownResult = customLine.moveNumber < 0 ? result : getCustomResult(move)
 
     useEffect(() => {
         analyzingMoveRef.current = analyzingMove
     }, [analyzingMove])
+
+    useEffect(() => {
+        sandboxRef.current = sandbox
+    }, [sandbox])
+
+    useEffect(() => {
+        currentFenRef.current = move?.fen
+    }, [move?.fen])
+
+    // The sandbox panel lives in the menu, so it reaches the engine through
+    // this ref. Refreshing it after every render keeps its closures current.
+    useEffect(() => {
+        sandboxActions.current = { enter: enterSandbox, exit: exitSandbox, suggest: suggestSandboxMove }
+    })
 
     useEffect(() => {
         dragRef.current = drag
@@ -330,6 +351,9 @@ export default function Game() {
     async function handlePGN(pgn: string, depth: number) {
         const PGN_ERROR = ['Error reading PGN', 'Please, provide a valid PGN.']
 
+        sandboxSessionRef.current++
+        setSandbox(false)
+        setSuggesting(false)
         setPageState('loading')
 
         if (!pgn) {
@@ -386,6 +410,10 @@ export default function Game() {
         let move
         try {
             move = await new Promise<move>(async (resolve, reject) => {
+                sandboxSessionRef.current++
+                setSandbox(false)
+                setSuggesting(false)
+
                 setPageState('loading')
 
                 setTime(0)
@@ -569,6 +597,7 @@ export default function Game() {
     }
 
     async function analyzeMove(previousFen: string, movement: { from: string, to: string, promotion?: PieceSymbol }, previousSacrifice: boolean, previousStaticEvals: string[][], animation: boolean, previousBestMoveSan?: string) {
+        const session = sandboxSessionRef.current
         const chess = new Chess(previousFen)
         const unanalyzedMoveObj = chess.move(movement)
 
@@ -606,9 +635,74 @@ export default function Game() {
             resolve(analyzedMovement)
         })
 
+        // Leaving the sandbox or loading a new game clears the line; a result
+        // that arrives afterwards must not put the old line back on the board.
+        if (session !== sandboxSessionRef.current) {
+            setAnimation(false)
+            setAnalyzingMove(false)
+            return
+        }
+
         setAnimation(false)
         setAnalyzingMove(false)
         setCustomLine(prev => ({ ...prev, moveNumber: prev.moveNumber, moves: [...prev.moves.slice(0, prev.moveNumber), move] }))
+    }
+
+    function enterSandbox() {
+        setPlaying(false)
+        setAnimation(false)
+        setSandbox(true)
+        setTab('moves')
+    }
+
+    function exitSandbox() {
+        sandboxSessionRef.current++
+        setSandbox(false)
+        setSuggesting(false)
+        setPlaying(false)
+        setAnimation(false)
+        setAnalyzingMove(false)
+        setCustomLine({ moveNumber: -1, moves: [], arrows: {} })
+        setReturnedToNormalGame(null)
+    }
+
+    async function suggestSandboxMove() {
+        if (!sandboxRef.current || suggesting || analyzingMove) return
+
+        const current = move
+        if (!current?.fen) return
+
+        const fen = current.fen
+        let chess: Chess
+        try {
+            chess = new Chess(fen)
+        } catch {
+            return
+        }
+        if (chess.isGameOver()) return
+
+        const stockfish = engineWorkerRef.current
+        if (!stockfish) return
+
+        const session = sandboxSessionRef.current
+        setSuggesting(true)
+
+        try {
+            const suggestion = await parsePosition(stockfish, new Chess(fen), depth, analyzeController.signal, () => { })
+
+            if (session !== sandboxSessionRef.current || !sandboxRef.current) return
+            if (currentFenRef.current !== fen) return
+            if (!suggestion.bestMoveSan) return
+
+            const best = chess.move(suggestion.bestMoveSan)
+            if (!best) return
+
+            await analyzeMove(fen, { from: best.from, to: best.to, promotion: best.promotion }, current.sacrifice ?? false, current.previousStaticEvals ?? [], true, current.bestMoveSan)
+        } catch {
+            // A cancelled search leaves the sandbox where it is.
+        } finally {
+            if (session === sandboxSessionRef.current) setSuggesting(false)
+        }
     }
 
     function formatTime(seconds: number): string {
@@ -684,7 +778,7 @@ export default function Game() {
                     pushArrow={pushArrow}
                     analyzeMove={analyzeMove}
                     previousStaticEvals={move?.previousStaticEvals}
-                    analyzingMove={analyzingMove}
+                    analyzingMove={analyzingMove || suggesting}
                     setMaterialAdvantage={setMaterialAdvantage}
                     drag={drag}
                     setDrag={setDrag}

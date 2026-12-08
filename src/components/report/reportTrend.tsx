@@ -9,39 +9,10 @@ const PADDING_LEFT = 34
 const PADDING_RIGHT = 14
 const PADDING_TOP = 16
 const PADDING_BOTTOM = 24
-const NICE_STEPS = [50, 100, 200, 250, 500, 1000]
+const TICKS = [25, 50, 75, 100]
 
-export type ReportTrendMetric = "accuracy" | "elo"
-
-function getValue(game: ReportGame, metric: ReportTrendMetric) {
-    return metric === "elo" ? game.elo : game.accuracy
-}
-
-function formatValue(value: number, metric: ReportTrendMetric) {
-    return metric === "elo" ? `${Math.round(value)} Elo` : `${value.toFixed(1)}%`
-}
-
-function getDomain(values: number[], metric: ReportTrendMetric) {
-    if (metric === "accuracy") return { min: 0, max: 100, ticks: [25, 50, 75, 100] }
-    if (!values.length) return { min: 0, max: 100, ticks: [] as number[] }
-
-    // Elo has no fixed range, so pad the games on show and round the axis to
-    // sensible 50-point steps that keep the line off the edges.
-    const lowest = Math.min(...values)
-    const highest = Math.max(...values)
-    const padding = Math.max(25, (highest - lowest) * 0.15)
-    const min = Math.max(0, Math.floor((lowest - padding) / 50) * 50)
-    const max = Math.ceil((highest + padding) / 50) * 50
-    const step = NICE_STEPS.find(size => size >= (max - min) / 4) ?? 1000
-    const ticks: number[] = []
-
-    for (let tick = min; tick <= max; tick += step) ticks.push(tick)
-
-    return { min, max, ticks }
-}
-
-export default function ReportTrend(props: { games: ReportGame[], metric?: ReportTrendMetric }) {
-    const { games, metric = "accuracy" } = props
+export default function ReportTrend(props: { games: ReportGame[] }) {
+    const { games } = props
 
     const containerRef = useRef<HTMLDivElement>(null)
     const [width, setWidth] = useState(600)
@@ -58,15 +29,11 @@ export default function ReportTrend(props: { games: ReportGame[], metric?: Repor
         return () => window.removeEventListener("resize", updateWidth)
     }, [])
 
-    const points = games.filter(game => {
-        const value = getValue(game, metric)
-        return value !== null && (metric === "accuracy" || value > 0)
-    })
-    const values = points.map(game => getValue(game, metric) as number)
+    const points = games.filter(game => game.accuracy !== null)
+    const values = points.map(game => game.accuracy as number)
     const hasTrend = points.length >= 2
     const innerWidth = Math.max(1, width - PADDING_LEFT - PADDING_RIGHT)
     const innerHeight = HEIGHT - PADDING_TOP - PADDING_BOTTOM
-    const domain = getDomain(values, metric)
 
     function getX(index: number) {
         if (points.length <= 1) return PADDING_LEFT
@@ -74,7 +41,7 @@ export default function ReportTrend(props: { games: ReportGame[], metric?: Repor
     }
 
     function getY(value: number) {
-        return PADDING_TOP + (1 - (value - domain.min) / Math.max(1, domain.max - domain.min)) * innerHeight
+        return PADDING_TOP + (1 - value / 100) * innerHeight
     }
 
     function hoverPoint(e: React.MouseEvent<SVGSVGElement>) {
@@ -90,17 +57,14 @@ export default function ReportTrend(props: { games: ReportGame[], metric?: Repor
 
     const average = values.length ? values.reduce((total, value) => total + value, 0) / values.length : 0
     const active = hovered !== null ? points[hovered] : points[points.length - 1]
-    const activeValue = active ? getValue(active, metric) : null
 
     return (
         <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2">
             <div className="flex flex-row flex-wrap justify-between items-baseline gap-2">
-                <h2 className="font-extrabold text-lg text-foreground">{metric === "elo" ? "Elo over time" : "Accuracy trend"}</h2>
+                <h2 className="font-extrabold text-lg text-foreground">Accuracy trend</h2>
                 <span className="text-xs text-foregroundGrey">
-                    {active && activeValue !== null
-                        ? `${formatReportDate(active.endTime)} · vs ${active.opponent} · ${formatValue(activeValue, metric)}${metric === "elo"
-                            ? active.accuracy !== null ? ` · ${active.accuracy.toFixed(1)}% accuracy` : ""
-                            : active.elo ? ` · ${active.elo} Elo` : ""}`
+                    {active && active.accuracy !== null
+                        ? `${formatReportDate(active.endTime)} · vs ${active.opponent} · ${active.accuracy.toFixed(1)}% accuracy${active.elo ? ` · ${active.elo} Elo` : ""}`
                         : "Oldest to newest"}
                 </span>
             </div>
@@ -112,12 +76,12 @@ export default function ReportTrend(props: { games: ReportGame[], metric?: Repor
                             height={HEIGHT}
                             className="bg-evaluationBarBlack rounded-borderRoundness"
                             role="img"
-                            aria-label={metric === "elo" ? "Estimated playing Elo across scanned games" : "Accuracy across scanned games"}
+                            aria-label="Accuracy across scanned games"
                             onMouseMove={hoverPoint}
                             onMouseLeave={() => setHovered(null)}
                             onClick={hoverPoint}
                         >
-                            {domain.ticks.map(tick => (
+                            {TICKS.map(tick => (
                                 <g key={tick}>
                                     <line x1={PADDING_LEFT} y1={getY(tick)} x2={width - PADDING_RIGHT} y2={getY(tick)} className="stroke-foregroundGrey opacity-20 stroke-1" />
                                     <text x={PADDING_LEFT - 6} y={getY(tick) + 3} textAnchor="end" fontSize={9} className="fill-foregroundGrey">{tick}</text>
@@ -125,7 +89,7 @@ export default function ReportTrend(props: { games: ReportGame[], metric?: Repor
                             ))}
                             <line x1={PADDING_LEFT} y1={getY(average)} x2={width - PADDING_RIGHT} y2={getY(average)} className="stroke-foregroundGrey opacity-50 stroke-1" strokeDasharray="4 4" />
                             <polyline
-                                points={points.map((game, index) => `${getX(index)},${getY(getValue(game, metric) ?? 0)}`).join(" ")}
+                                points={points.map((game, index) => `${getX(index)},${getY(game.accuracy ?? 0)}`).join(" ")}
                                 fill="none"
                                 className="stroke-backgroundBoxBoxHighlightedHover stroke-2"
                                 strokeLinejoin="round"
@@ -133,17 +97,16 @@ export default function ReportTrend(props: { games: ReportGame[], metric?: Repor
                             />
                             {points.map((game, index) => {
                                 const isActive = hovered === index
-                                const value = getValue(game, metric) ?? 0
 
                                 return (
                                     <circle
                                         key={game.url}
                                         cx={getX(index)}
-                                        cy={getY(value)}
+                                        cy={getY(game.accuracy ?? 0)}
                                         r={isActive ? 5 : 2.5}
                                         className={isActive ? "fill-white stroke-backgroundBoxBoxHighlightedHover stroke-2" : "fill-backgroundBoxBoxHighlightedHover"}
                                     >
-                                        <title>{`${formatReportDate(game.endTime)} · vs ${game.opponent}: ${formatValue(value, metric)}`}</title>
+                                        <title>{`${formatReportDate(game.endTime)} · vs ${game.opponent}: ${(game.accuracy ?? 0).toFixed(1)}%`}</title>
                                     </circle>
                                 )
                             })}
@@ -159,9 +122,7 @@ export default function ReportTrend(props: { games: ReportGame[], metric?: Repor
                 </>
             ) : (
                 <div className="h-[150px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">
-                    {metric === "elo"
-                        ? "Play at least two ratable games in this range to plot a rating trend."
-                        : "Play at least two ratable games in this range to plot a trend."}
+                    Play at least two ratable games in this range to plot a trend.
                 </div>
             )}
         </div>

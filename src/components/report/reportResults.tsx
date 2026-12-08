@@ -3,6 +3,7 @@ import type { ReportGame, ReportSummary } from "@/engine/playerReport"
 import { MAX_REPORT_GAMES, REPORT_PHASES } from "@/engine/playerReport"
 import RatingSVG from "../svg/rating"
 import RatingMethodology from "./ratingMethodology"
+import MovePie from "./movePie"
 import ReportTrend from "./reportTrend"
 import { capitalize, formatReportDate } from "./format"
 
@@ -203,7 +204,7 @@ export default function ReportResults(props: {
 
             <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
                 <ReportTrend games={summary.trend} />
-                <ReportTrend games={summary.trend} metric="elo" />
+                <MovePie counts={summary.moveCounts} games={summary.games.length} />
             </div>
 
             <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">

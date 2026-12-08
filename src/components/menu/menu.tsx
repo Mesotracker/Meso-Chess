@@ -15,6 +15,7 @@ import Summary from "./analysis/summary/summary"
 import Moves from "./analysis/moves/moves"
 import getOverallGameComment from "./analysis/moves/overallGameComment"
 import SelectLichessOrgGame from "./analyze/selectLichessOrg"
+import SandboxPanel from "./analysis/sandboxBar"
 
 export type platform = "chessCom" | "lichessOrg"
 
@@ -41,6 +42,7 @@ export default function Menu() {
     const [customLine, setCustomLine] = analyzeContext.customLine
     const [returnedToNormalGame] = analyzeContext.returnedToNormalGame
     const [depth, setDepth] = analyzeContext.depth
+    const [sandbox] = analyzeContext.sandbox
 
     const menuRef = useRef<HTMLDivElement>(null)
 
@@ -100,7 +102,7 @@ export default function Menu() {
     const tabs: Tab[] = [
         { label: `Analize${pageState === 'analyze' || pageState === 'analyzeCustom' ? ' new' : ''} Game`, state: "analyze", icon: (className: string) => <Lens class={className} size={20} />, show: true, onClick: () => { if (pageState === 'analyze' || pageState === 'analyzeCustom') setData({ format: "fen", string: "" }); if (tab === 'selectGame') stopSelecting() } },
         { label: "Choose Game", state: "selectGame", icon: (className: string) => <Pawn class={className} size={20} />, show: tab === 'selectGame', onClick: () => { } },
-        { label: "Summary", state: "summary", icon: (className: string) => <Star class={className} size={20} />, show: pageState === 'analyze', onClick: () => { } },
+        { label: "Summary", state: "summary", icon: (className: string) => <Star class={className} size={20} />, show: pageState === 'analyze' && !sandbox, onClick: () => { } },
         { label: "Moves", state: 'moves', icon: (className: string) => <BoardIcon class={className} size={20} />, show: pageState === 'analyze' || pageState === "analyzeCustom", onClick: () => { } }
     ]
 
@@ -114,6 +116,7 @@ export default function Menu() {
                     return <button role="tab" key={i} onClick={() => { setTab(t.state); t.onClick() }} className={`w-full flex flex-col gap-1 group items-center py-2 text-sm outline-none ${isSelected ? 'text-foreground' : 'bg-backgroundBoxBoxDisabled text-foregroundGrey cursor-pointer transition-colors hover:text-foregroundHighlighted'}`}>{t.icon(isSelected ? "fill-foreground" : "fill-foregroundGrey transition-colors group-hover:fill-foregroundHighlighted")}<span className="mobile:block hidden">{t.label}</span></button>
                 })}
             </menu>
+            {pageState === 'analyze' || pageState === 'analyzeCustom' ? <div className="px-4"><SandboxPanel /></div> : ''}
             <div className="overflow-y-auto h-full flex flex-col">
                 {pageState === 'default' && tab === 'analyze' ? <Form setData={setData} selectGame={(username: string, platform: platform) => { setUsername({platform, username}) }} depth={[depth, setDepth]} selected={[selected, select]} /> : ''}
                 {pageState === 'default' && tab === 'selectGame' && username.platform === "chessCom" && username.username ? <SelectChessComGame stopSelecting={stopSelecting} username={username.username} depth={depth} /> : ''}
@@ -122,7 +125,24 @@ export default function Menu() {
                 {pageState === 'loading' && tab === 'analyze' ? <Loading format={format} analyzeController={analyzeController} /> : ''}
 
                 {pageState === 'analyze' && tab === 'summary' ? <Summary setAnimation={setAnimation} setForward={setForward} setMoveNumber={setMoveNumber} moveNumber={moveNumber} players={players} moves={game} container={menuRef.current as HTMLElement} /> : ''}
-                {pageState === 'analyze' && tab === 'moves' ? <Moves container={menuRef.current as HTMLElement} moves={game} overallGameComment={overallGameComment} moveNumber={moveNumber} setMoveNumber={setMoveNumber} analyzingMove={analyzingMove} setAnimation={setAnimation} setForward={setForward} customLine={customLine} returnedToNormalGame={returnedToNormalGame} /> : ''}
+                {pageState === 'analyze' && tab === 'moves' ? (
+                    sandbox ? (
+                        <Moves
+                            container={menuRef.current as HTMLElement}
+                            moves={[...game.slice(0, moveNumber + 1), ...customLine.moves]}
+                            overallGameComment={overallGameComment}
+                            moveNumber={moveNumber + 1 + customLine.moveNumber}
+                            setMoveNumber={newMoveNumber => setCustomLine(prev => ({ ...prev, moveNumber: Math.min(prev.moves.length - 1, Math.max(-1, newMoveNumber - moveNumber - 1)) }))}
+                            analyzingMove={analyzingMove}
+                            setAnimation={setAnimation}
+                            setForward={setForward}
+                            customLine={customLine}
+                            returnedToNormalGame={returnedToNormalGame}
+                        />
+                    ) : (
+                        <Moves container={menuRef.current as HTMLElement} moves={game} overallGameComment={overallGameComment} moveNumber={moveNumber} setMoveNumber={setMoveNumber} analyzingMove={analyzingMove} setAnimation={setAnimation} setForward={setForward} customLine={customLine} returnedToNormalGame={returnedToNormalGame} />
+                    )
+                ) : ''}
 
                 {pageState === 'analyzeCustom' && tab === 'moves' ? <Moves container={menuRef.current as HTMLElement} moves={[game[0], ...customLine.moves]} overallGameComment={overallGameComment} moveNumber={customLine.moveNumber + 1} setMoveNumber={moveNumber => setCustomLine(prev => ({ ...prev, moveNumber: moveNumber - 1 }))} analyzingMove={analyzingMove} setAnimation={setAnimation} setForward={setForward} customLine={customLine} returnedToNormalGame={returnedToNormalGame} /> : ''}
             </div>

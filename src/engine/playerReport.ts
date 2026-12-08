@@ -1,5 +1,7 @@
 import { accuracyToElo, accuracyToPhaseElo, avg, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
 import { openings, parsePGN } from "./stockfish"
+import type { move } from "./stockfish"
+import type { moveRating } from "./ratings"
 
 export type ReportRange = "day" | "week" | "fortnight" | "month" | "all"
 
@@ -94,6 +96,8 @@ export interface ReportTimeClass {
     elo: number | null,
 }
 
+export type ReportMoveCounts = Partial<Record<moveRating, number>>
+
 export interface ReportGame {
     url: string,
     endTime: number,
@@ -107,6 +111,7 @@ export interface ReportGame {
     accuracy: number | null,
     elo: number | null,
     ratedMoves: number,
+    moveCounts: ReportMoveCounts,
     brilliants: ReportBrilliants,
     phases: ReportPhases,
     mistakes: number,
@@ -127,6 +132,7 @@ export interface ReportSummary {
     phases: ReportPhases,
     timeClasses: ReportTimeClass[],
     bestGame: ReportGame | null,
+    moveCounts: ReportMoveCounts,
     record: { wins: number, draws: number, losses: number },
 }
 
@@ -367,6 +373,22 @@ export async function fetchReportOpenings(signal: AbortSignal): Promise<openings
     }
 }
 
+function countMoveRatings(moves: move[], color: "w" | "b") {
+    const counts: ReportMoveCounts = {}
+
+    for (const entry of moves) {
+        if (!entry.san || !entry.moveRating) continue
+        // A parsed move's color is the side to move after it, so the mover is
+        // the other side. Counting here keeps book and forced moves, which the
+        // accuracy model leaves out because they have no accuracy value.
+        if (entry.color === color) continue
+
+        counts[entry.moveRating] = (counts[entry.moveRating] ?? 0) + 1
+    }
+
+    return counts
+}
+
 export async function analyzeReportGame(worker: Worker, game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void): Promise<ReportGame> {
     const player = username.trim().toLowerCase()
     const isWhite = game.white.username.toLowerCase() === player
@@ -419,6 +441,7 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
         accuracy,
         elo: accuracy === null ? null : accuracyToElo(accuracy, ratedMoves, events),
         ratedMoves,
+        moveCounts: countMoveRatings(moves, color),
         brilliants: { genius, tactical, terminal, total: genius + tactical + terminal },
         phases: {
             opening: summarizePhase("opening"),
@@ -522,6 +545,16 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
     const totalBrilliants = brilliantBreakdown.genius + brilliantBreakdown.tactical + brilliantBreakdown.terminal
     const gamesWithBrilliants = games.filter(game => game.brilliants.total > 0).length
 
+    const moveCounts = games.reduce<ReportMoveCounts>((counts, game) => {
+        for (const [rating, count] of Object.entries(game.moveCounts)) {
+            if (!count) continue
+            const key = rating as moveRating
+            counts[key] = (counts[key] ?? 0) + count
+        }
+
+        return counts
+    }, {})
+
     const record = games.reduce((record, game) => {
         if (game.result === "win") record.wins++
         else if (game.result === "loss") record.losses++
@@ -546,6 +579,7 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         },
         timeClasses: summarizeTimeClasses(games),
         bestGame,
+        moveCounts,
         record,
     }
 }

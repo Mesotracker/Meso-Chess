@@ -14,6 +14,12 @@ export interface Data {
     string: string,
 }
 
+export interface SandboxActions {
+    enter: () => void
+    exit: () => void
+    suggest: () => void
+}
+
 export interface Controller {
     back: () => void
     forward: () => void
@@ -55,6 +61,9 @@ export const AnalyzeContext = createContext<{
     customLine: [CustomLine, Dispatch<SetStateAction<CustomLine>>],
     returnedToNormalGame: [square[]|null, Dispatch<SetStateAction<square[]|null>>]
     analyzingMove: [boolean, Dispatch<SetStateAction<boolean>>],
+    sandbox: [boolean, Dispatch<SetStateAction<boolean>>],
+    suggesting: [boolean, Dispatch<SetStateAction<boolean>>],
+    sandboxActions: React.MutableRefObject<SandboxActions>,
     depth: [number, Dispatch<SetStateAction<number>>]
     gameController: Controller,
 }>({
@@ -76,6 +85,9 @@ export const AnalyzeContext = createContext<{
     customLine: [{ moveNumber: -1, moves: [], arrows: {} }, () => { }],
     returnedToNormalGame: [null, () => { }],
     analyzingMove: [false, () => { }],
+    sandbox: [false, () => { }],
+    suggesting: [false, () => { }],
+    sandboxActions: { current: { enter: () => { }, exit: () => { }, suggest: () => { } } },
     depth: [15, () => { }],
     gameController: { back: () => { }, forward: () => { }, last: () => { }, first: () => { }, play: () => { }, pause: () => { }, togglePlay: () => { } },
 })
@@ -99,6 +111,9 @@ export default function AnalyzeContextProvider(props: { children: React.ReactNod
     const [customLine, setCustomLine] = useState<CustomLine>({ moveNumber: -1, moves: [], arrows: {} })
     const [returnedToNormalGame, setReturnedToNormalGame] = useState<square[]|null>(null)
     const [analyzingMove, setAnalyzingMove] = useState(false)
+    const [sandbox, setSandbox] = useState(false)
+    const [suggesting, setSuggesting] = useState(false)
+    const sandboxActionsRef = useRef<SandboxActions>({ enter: () => { }, exit: () => { }, suggest: () => { } })
     const [depth, setDepth] = useState(15)
 
     const moveNumberRef = useRef(moveNumber)
@@ -184,7 +199,7 @@ export default function AnalyzeContextProvider(props: { children: React.ReactNod
     }
 
     return (
-        <AnalyzeContext.Provider value={{ data: [data, setData], pageState: [pageState, setPageState], game: [game, setGame], players: [players, setPlayers], moveNumber: [moveNumber, setMoveNumber], forward: [forward, setForward], white: [white, setWhite], animation: [animation, setAnimation], playing: [playing, setPlaying], time: [time, setTime], materialAdvantage: [materialAdvantage, setMaterialAdvantage], result: [result, setResult], progress: [progress, setProgress], tab: [tab, setTab], analyzeController: [analyzeController, setAnalyzeController], customLine: [customLine, setCustomLine], returnedToNormalGame: [returnedToNormalGame, setReturnedToNormalGame], analyzingMove: [analyzingMove, setAnalyzingMove], depth: [depth, setDepth], gameController }}>
+        <AnalyzeContext.Provider value={{ data: [data, setData], pageState: [pageState, setPageState], game: [game, setGame], players: [players, setPlayers], moveNumber: [moveNumber, setMoveNumber], forward: [forward, setForward], white: [white, setWhite], animation: [animation, setAnimation], playing: [playing, setPlaying], time: [time, setTime], materialAdvantage: [materialAdvantage, setMaterialAdvantage], result: [result, setResult], progress: [progress, setProgress], tab: [tab, setTab], analyzeController: [analyzeController, setAnalyzeController], customLine: [customLine, setCustomLine], returnedToNormalGame: [returnedToNormalGame, setReturnedToNormalGame], analyzingMove: [analyzingMove, setAnalyzingMove], sandbox: [sandbox, setSandbox], suggesting: [suggesting, setSuggesting], sandboxActions: sandboxActionsRef, depth: [depth, setDepth], gameController }}>
             {props.children}
         </AnalyzeContext.Provider>
     )
