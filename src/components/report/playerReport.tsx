@@ -377,7 +377,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Quick scan at depth {REPORT_DEPTH}. Up to {MAX_REPORT_GAMES} of the newest standard games are analyzed per report.
-                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts, and you can browse back through every archived month.
+                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts, and you can browse back through every archived month. A rating methodology panel with graphs is included at the end of every report.
                 </p>
             </form>
 

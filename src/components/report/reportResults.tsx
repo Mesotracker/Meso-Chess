@@ -2,6 +2,7 @@ import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportGame, ReportSummary } from "@/engine/playerReport"
 import { MAX_REPORT_GAMES, REPORT_PHASES } from "@/engine/playerReport"
 import RatingSVG from "../svg/rating"
+import RatingMethodology from "./ratingMethodology"
 import ReportTrend from "./reportTrend"
 import { capitalize, formatReportDate } from "./format"
 
@@ -174,7 +175,7 @@ export default function ReportResults(props: {
                             </>
                         ) : "Play games with 3+ rated moves in at least two phases to compare them."}
                     </span>
-                    <span>Bars scaled 0–3000 Elo · marker is the overall rating</span>
+                    <span>Bars scaled 0–3000 Elo · marker is the overall rating · short phases, especially the endgame, stay conservative</span>
                 </div>
             </div>
 
@@ -296,6 +297,8 @@ export default function ReportResults(props: {
                     </table>
                 </div>
             </div>
+
+            <RatingMethodology />
 
             {skipped > 0 ? (
                 <p className="text-xs text-foregroundGrey">{skipped} {skipped === 1 ? "game was" : "games were"} skipped because the game could not be read.</p>

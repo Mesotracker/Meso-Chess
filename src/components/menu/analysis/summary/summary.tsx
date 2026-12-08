@@ -7,6 +7,7 @@ import { move } from "@/engine/stockfish";
 import { getAccuracyModel } from "@/engine/accuracy";
 import GameChart from "../gameChart";
 import AccuracyChart from "./accuracyChart";
+import RatingMethodology from "@/components/report/ratingMethodology";
 import { reduceSummary } from "../../../../../tailwind.config";
 
 export default function Summary(props: { moves: move[], container: HTMLElement, players: players, moveNumber: number, setMoveNumber: (moveNumber: number) => void, setAnimation: (animation: boolean) => void, setForward: (forward: boolean) => void }) {
@@ -40,6 +41,7 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
             <RatingCount moves={moves} />
             <hr className="border-neutral-600 w-[85%]" />
             <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} events={accuracyModel.events} />
+            <RatingMethodology className="w-[85%]" />
         </div>
     )
 }

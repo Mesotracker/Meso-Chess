@@ -50,35 +50,52 @@ const ACCURACY_OFFSET = 3.1669
 const MISSED_MATE_ACCURACY_CAP = 55
 
 // Game rating calibration. Accuracy sets the base of the scale (75% accuracy is
-// around 750 Elo) and the moves actually played move it up or down: brilliants
+// around 700 Elo) and the moves actually played move it up or down: brilliants
 // and great moves reward, basic moves cost a little, and mistakes, blunders and
-// critical moves are punished hard.
+// critical moves are punished hard. Rewards stay deliberately modest so one
+// flashy sacrifice cannot inflate a whole game.
 export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
-    terminalBrilliant: 190,
-    tacticalBrilliant: 175,
-    genius: 160,
-    great: 35,
-    bestFork: 10,
-    bestPin: 10,
-    best: 8,
+    terminalBrilliant: 110,
+    tacticalBrilliant: 100,
+    genius: 95,
+    great: 20,
+    bestFork: 6,
+    bestPin: 6,
+    best: 4,
     good: 0,
     book: 0,
     forced: 0,
-    basic: -15,
-    mistake: -50,
-    blunder: -120,
-    critical: -170,
+    basic: -12,
+    mistake: -45,
+    blunder: -110,
+    critical: -160,
 }
 
-const MAX_RATING_BONUS = 400
-const MAX_RATING_PENALTY = 700
-const BASE_ACCURACY_ANCHOR = 75
-const BASE_ELO_ANCHOR = 750
-const BASE_ELO_GROWTH = 0.06
-const PRIOR_MOVES = 8
-const PRIOR_RATING = 800
-const MIN_ELO = 100
-const MAX_ELO = 3000
+export const MAX_RATING_BONUS = 240
+export const MAX_RATING_PENALTY = 600
+export const BASE_ACCURACY_ANCHOR = 75
+export const BASE_ELO_ANCHOR = 700
+export const BASE_ELO_GROWTH = 0.052
+export const PRIOR_MOVES = 14
+export const PRIOR_RATING = 800
+export const MIN_ELO = 100
+export const MAX_ELO = 3000
+
+export type accuracyPhaseId = "opening" | "middlegame" | "endgame"
+
+// Phase ratings need extra evidence. Short phases are noisy and endgame
+// accuracy saturates in simplified positions (almost any safe move keeps a
+// winning evaluation), so these priors keep each phase close to the 800
+// baseline until enough moves back up the estimate.
+export const PHASE_PRIOR_MOVES: Record<accuracyPhaseId, number> = {
+    opening: 2,
+    middlegame: 4,
+    endgame: 7,
+}
+
+// A single brilliant in a ten-move phase should not move that phase by its full
+// game-sized reward, so phase move events are damped by ratedMoves / (ratedMoves + this).
+export const PHASE_EVENT_PRIOR = 8
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), max)
@@ -282,8 +299,8 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
     }
 }
 
-function accuracyToBaseElo(accuracy: number) {
-    // Exponential curve anchored at 75% accuracy = 750 Elo, so every extra
+export function accuracyToBaseElo(accuracy: number) {
+    // Exponential curve anchored at 75% accuracy = 700 Elo, so every extra
     // accuracy point is worth more the better the game already is.
     const normalized = clamp(accuracy, 0, 100)
     return BASE_ELO_ANCHOR * Math.exp(BASE_ELO_GROWTH * (normalized - BASE_ACCURACY_ANCHOR))
@@ -320,17 +337,18 @@ export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEv
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }
 
-export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}) {
+export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}, phase: accuracyPhaseId = "middlegame") {
     if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES || totalRatedMoves < ratedMoves) return null
 
     // Phases share the game's prior in proportion to the moves played in them,
-    // so a short phase stays on the same scale as the full game while still
-    // being pulled toward the middle of the scale less than a whole game would.
+    // and add their own prior on top. The extra endgame weight is what keeps
+    // simplified positions from reading as 2000+ Elo after a handful of moves.
     const share = totalRatedMoves > 0 ? ratedMoves / totalRatedMoves : 1
-    const priorMoves = PRIOR_MOVES * share
+    const priorMoves = PRIOR_MOVES * share + PHASE_PRIOR_MOVES[phase]
     const base = accuracyToBaseElo(accuracy)
     const shrunkBase = (base * ratedMoves + PRIOR_RATING * priorMoves) / (ratedMoves + priorMoves)
-    const rating = shrunkBase + getRatingAdjustment(events)
+    const eventFactor = ratedMoves / (ratedMoves + PHASE_EVENT_PRIOR)
+    const rating = shrunkBase + getRatingAdjustment(events) * eventFactor
 
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }

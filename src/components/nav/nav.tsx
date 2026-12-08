@@ -8,6 +8,7 @@ import Settings from "./settings/settings"
 import { ConfigContext } from "@/context/config"
 import Link from "next/link"
 import Chart from "../svg/chart"
+import Star from "../svg/star"
 
 export const DONATE_URL = "https://www.paypal.com/donate/?hosted_button_id=S8SWJBNYZ2WFW"
 
@@ -89,6 +90,10 @@ export default function Nav() {
                     <Link draggable={false} href="/report" aria-label="Player report" title="Player report" onMouseEnter={() => setOpenedMenu(null)} className="group text-lg outline-none font-bold navTop:px-3 navTop:py-2 p-1.5 hover:bg-backgroundBoxHover hover:text-foregroundHighlighted transition-colors flex flex-row gap-2">
                         <Chart class="fill-foregroundGrey group-hover:fill-foregroundHighlighted transition-colors" size={30} />
                         <div className="h-fit w-fit reduceNav:block hidden">Report</div>
+                    </Link>
+                    <Link draggable={false} href="/brilliant" aria-label="Brilliant finder" title="Brilliant finder" onMouseEnter={() => setOpenedMenu(null)} className="group text-lg outline-none font-bold navTop:px-3 navTop:py-2 p-1.5 hover:bg-backgroundBoxHover hover:text-foregroundHighlighted transition-colors flex flex-row gap-2">
+                        <Star class="fill-foregroundGrey group-hover:fill-foregroundHighlighted transition-colors" size={30} />
+                        <div className="h-fit w-fit reduceNav:block hidden">Brilliant finder</div>
                     </Link>
                 </div>
                 <div className="flex navTop:flex-col flex-row text-sm font-bold navTop:w-full navTop:h-fit">

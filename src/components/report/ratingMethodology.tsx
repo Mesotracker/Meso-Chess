@@ -1,0 +1,238 @@
+import {
+    accuracyToBaseElo,
+    accuracyToElo,
+    BASE_ACCURACY_ANCHOR,
+    BASE_ELO_ANCHOR,
+    BASE_ELO_GROWTH,
+    MAX_ELO,
+    MAX_RATING_BONUS,
+    MAX_RATING_PENALTY,
+    MIN_ELO,
+    PHASE_EVENT_PRIOR,
+    PHASE_PRIOR_MOVES,
+    PRIOR_MOVES,
+    PRIOR_RATING,
+    RATING_EVENT_DELTAS,
+} from "@/engine/accuracy"
+import { RATING_META } from "@/engine/ratings"
+import type { moveRating } from "@/engine/ratings"
+
+const WIDTH = 560
+const HEIGHT = 210
+const PADDING = { left: 46, right: 14, top: 14, bottom: 26 }
+const INNER_WIDTH = WIDTH - PADDING.left - PADDING.right
+const INNER_HEIGHT = HEIGHT - PADDING.top - PADDING.bottom
+
+const BASE_MAX = 2800
+const BASE_TICKS = [700, 1400, 2100, 2800]
+const BASE_ACCURACY_TICKS = [50, 60, 70, 75, 80, 90, 100]
+
+const SAMPLE_MAX = 1600
+const SAMPLE_TICKS = [400, 800, 1200, 1600]
+const SAMPLE_MOVE_TICKS = [3, 15, 30, 45, 60]
+const SAMPLE_ACCURACIES = [70, 80, 90]
+const SAMPLE_CLASSES = ["stroke-evaluationBarWhite", "stroke-highlightGreat", "stroke-backgroundBoxBoxHighlightedHover"]
+const SAMPLE_FILL_CLASSES = ["fill-evaluationBarWhite", "fill-highlightGreat", "fill-backgroundBoxBoxHighlightedHover"]
+
+const EVENT_ORDER: moveRating[] = ["terminalBrilliant", "tacticalBrilliant", "genius", "great", "best", "basic", "mistake", "blunder", "critical"]
+const EVENT_ROW = 22
+const EVENT_HEIGHT = EVENT_ORDER.length * EVENT_ROW + 18
+const EVENT_ZERO = 270
+const EVENT_HALF = 130
+
+function baseX(accuracy: number) {
+    return PADDING.left + ((accuracy - 50) / 50) * INNER_WIDTH
+}
+
+function baseY(elo: number) {
+    return PADDING.top + (1 - Math.min(elo, BASE_MAX) / BASE_MAX) * INNER_HEIGHT
+}
+
+function sampleX(moves: number) {
+    return PADDING.left + ((moves - 3) / 57) * INNER_WIDTH
+}
+
+function sampleY(elo: number) {
+    return PADDING.top + (1 - Math.min(elo, SAMPLE_MAX) / SAMPLE_MAX) * INNER_HEIGHT
+}
+
+const BASE_CURVE = Array.from({ length: 101 }, (_, index) => 50 + index / 2)
+    .map(accuracy => `${baseX(accuracy)},${baseY(accuracyToBaseElo(accuracy))}`)
+    .join(" ")
+
+const SAMPLE_CURVES = SAMPLE_ACCURACIES.map(accuracy => {
+    const points: string[] = []
+
+    for (let moves = 3; moves <= 60; moves++) {
+        points.push(`${sampleX(moves)},${sampleY(accuracyToElo(accuracy, moves))}`)
+    }
+
+    return points.join(" ")
+})
+
+const BASE_AT_90 = Math.round(accuracyToBaseElo(90))
+const BASE_AT_100 = Math.round(accuracyToBaseElo(100))
+const EVENT_MAX = Math.max(...EVENT_ORDER.map(rating => Math.abs(RATING_EVENT_DELTAS[rating] ?? 0)))
+
+function ChartCard(props: { title: string, caption: string, children: React.ReactNode }) {
+    return (
+        <div className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2 min-w-0">
+            <div className="flex flex-col gap-0.5">
+                <h3 className="font-extrabold text-foreground">{props.title}</h3>
+                <p className="text-xs text-foregroundGrey">{props.caption}</p>
+            </div>
+            {props.children}
+        </div>
+    )
+}
+
+export default function RatingMethodology(props: { className?: string }) {
+    const { className = "" } = props
+
+    return (
+        <details className={`bg-backgroundBox rounded-borderRoundness p-4 group ${className}`}>
+            <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden flex flex-row flex-wrap justify-between items-center gap-2">
+                <div className="min-w-0">
+                    <h2 className="font-extrabold text-lg text-foreground">Rating methodology</h2>
+                    <p className="text-xs text-foregroundGrey">How accuracy becomes a game rating, how much to trust it, and where the numbers come from.</p>
+                </div>
+                <span className="text-sm font-bold text-backgroundBoxBoxHighlightedHover whitespace-nowrap">
+                    <span className="group-open:hidden">Show graphs →</span>
+                    <span className="hidden group-open:inline">Hide graphs ↑</span>
+                </span>
+            </summary>
+
+            <div className="mt-4 flex flex-col gap-3">
+                <p className="text-sm text-foregroundGrey leading-relaxed">
+                    Every move is compared with the engine&apos;s evaluation. The rating is an estimate built from three things: the accuracy of the moves,
+                    how many moves were actually rated, and the kind of moves that were played. It is deliberately cautious: short games and short phases are
+                    pulled toward {PRIOR_RATING} Elo, and rewards for flashy moves are capped.
+                </p>
+
+                <ChartCard
+                    title="Accuracy → base rating"
+                    caption={`The base curve is anchored at ${BASE_ACCURACY_ANCHOR}% accuracy = ${BASE_ELO_ANCHOR} Elo and grows exponentially. ${Math.round((Math.exp(BASE_ELO_GROWTH) - 1) * 1000) / 10}% per accuracy point: 90% is about ${BASE_AT_90} Elo, 100% about ${BASE_AT_100}.`}
+                >
+                    <div className="w-full overflow-x-auto">
+                    <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Base rating curve by accuracy">
+                        {BASE_TICKS.map(tick => (
+                            <g key={tick}>
+                                <line x1={PADDING.left} y1={baseY(tick)} x2={WIDTH - PADDING.right} y2={baseY(tick)} className="stroke-foregroundGrey opacity-20" strokeWidth={1} />
+                                <text x={PADDING.left - 6} y={baseY(tick) + 3} textAnchor="end" fontSize={9} className="fill-foregroundGrey">{tick}</text>
+                            </g>
+                        ))}
+                        {BASE_ACCURACY_TICKS.map(tick => (
+                            <text key={tick} x={baseX(tick)} y={HEIGHT - 6} textAnchor="middle" fontSize={9} className="fill-foregroundGrey">{tick}%</text>
+                        ))}
+                        <polyline points={BASE_CURVE} fill="none" className="stroke-backgroundBoxBoxHighlightedHover" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                        <circle cx={baseX(BASE_ACCURACY_ANCHOR)} cy={baseY(BASE_ELO_ANCHOR)} r={4} className="fill-white stroke-backgroundBoxBoxHighlightedHover" strokeWidth={2} />
+                        <text x={baseX(BASE_ACCURACY_ANCHOR) + 8} y={baseY(BASE_ELO_ANCHOR) - 7} fontSize={10} className="fill-foreground">
+                            {BASE_ACCURACY_ANCHOR}% = {BASE_ELO_ANCHOR}
+                        </text>
+                    </svg>
+                    </div>
+                </ChartCard>
+
+                <ChartCard
+                    title="How sample size changes the estimate"
+                    caption={`The first ${PRIOR_MOVES} rated moves of a game are treated as prior evidence at ${PRIOR_RATING} Elo. A 3-move game stays near the middle of the scale; a 60-move game is allowed to show its true level.`}
+                >
+                    <div className="w-full overflow-x-auto">
+                    <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Estimated rating by number of rated moves">
+                        {SAMPLE_TICKS.map(tick => (
+                            <g key={tick}>
+                                <line x1={PADDING.left} y1={sampleY(tick)} x2={WIDTH - PADDING.right} y2={sampleY(tick)} className="stroke-foregroundGrey opacity-20" strokeWidth={1} />
+                                <text x={PADDING.left - 6} y={sampleY(tick) + 3} textAnchor="end" fontSize={9} className="fill-foregroundGrey">{tick}</text>
+                            </g>
+                        ))}
+                        {SAMPLE_MOVE_TICKS.map(tick => (
+                            <text key={tick} x={sampleX(tick)} y={HEIGHT - 6} textAnchor="middle" fontSize={9} className="fill-foregroundGrey">{tick}</text>
+                        ))}
+                        {SAMPLE_CURVES.map((curve, index) => (
+                            <polyline key={SAMPLE_ACCURACIES[index]} points={curve} fill="none" className={SAMPLE_CLASSES[index]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                        ))}
+                        {SAMPLE_ACCURACIES.map((accuracy, index) => (
+                            <g key={accuracy}>
+                                <rect x={PADDING.left + index * 92} y={PADDING.top + 2} width={14} height={3} className={SAMPLE_FILL_CLASSES[index]} rx={1.5} />
+                                <text x={PADDING.left + 20 + index * 92} y={PADDING.top + 8} fontSize={10} className="fill-foregroundGrey">{accuracy}% accuracy</text>
+                            </g>
+                        ))}
+                    </svg>
+                    </div>
+                </ChartCard>
+
+                <ChartCard
+                    title="What the moves themselves are worth"
+                    caption={`Rated moves adjust the base. Rewards are capped at +${MAX_RATING_BONUS} per game and penalties at -${MAX_RATING_PENALTY}, so one brilliant or one disaster cannot dominate the whole estimate.`}
+                >
+                    <div className="w-full overflow-x-auto">
+                    <svg viewBox={`0 0 ${WIDTH} ${EVENT_HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Rating adjustment for each move type">
+                        <line x1={EVENT_ZERO} y1={6} x2={EVENT_ZERO} y2={EVENT_HEIGHT - 6} className="stroke-foregroundGrey opacity-40" strokeWidth={1} />
+                        {EVENT_ORDER.map((rating, index) => {
+                            const delta = RATING_EVENT_DELTAS[rating] ?? 0
+                            const rowY = 9 + index * EVENT_ROW
+                            const length = Math.max(1, (Math.abs(delta) / EVENT_MAX) * EVENT_HALF)
+                            const positive = delta >= 0
+
+                            return (
+                                <g key={rating}>
+                                    <text x={0} y={rowY + 9} fontSize={10} className="fill-foregroundGrey">{RATING_META[rating].label}</text>
+                                    <rect
+                                        x={positive ? EVENT_ZERO : EVENT_ZERO - length}
+                                        y={rowY}
+                                        width={length}
+                                        height={13}
+                                        rx={2}
+                                        className={positive ? "fill-backgroundBoxBoxHighlighted" : "fill-lossRed"}
+                                    >
+                                        <title>{`${RATING_META[rating].label}: ${delta > 0 ? "+" : ""}${delta} Elo`}</title>
+                                    </rect>
+                                    <text
+                                        x={positive ? EVENT_ZERO + length + 5 : EVENT_ZERO - length - 5}
+                                        y={rowY + 9}
+                                        fontSize={9}
+                                        textAnchor={positive ? "start" : "end"}
+                                        className="fill-foreground"
+                                    >
+                                        {delta > 0 ? "+" : ""}{delta}
+                                    </text>
+                                </g>
+                            )
+                        })}
+                    </svg>
+                    </div>
+                </ChartCard>
+
+                <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
+                    <div className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2">
+                        <h3 className="font-extrabold text-foreground">Phase ratings</h3>
+                        <div className="grid grid-cols-3 gap-2">
+                            {(["opening", "middlegame", "endgame"] as const).map(phase => (
+                                <div key={phase} className="rounded-borderRoundness bg-backgroundBox p-2 flex flex-col gap-0.5">
+                                    <span className="text-[10px] uppercase tracking-wide font-bold text-foregroundGrey">{phase === "middlegame" ? "Midgame" : phase}</span>
+                                    <span className="text-lg font-extrabold leading-none text-foreground">+{PHASE_PRIOR_MOVES[phase]}</span>
+                                    <span className="text-[10px] text-foregroundGrey">prior moves</span>
+                                </div>
+                            ))}
+                        </div>
+                        <p className="text-xs text-foregroundGrey leading-relaxed">
+                            Each phase gets its share of the game prior plus the extra prior above. The endgame gets the most because accuracy saturates in simplified
+                            positions, where almost any safe move keeps the win probability high. Raised move events inside a phase are damped by
+                            moves / (moves + {PHASE_EVENT_PRIOR}).
+                        </p>
+                    </div>
+
+                    <div className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2">
+                        <h3 className="font-extrabold text-foreground">Accuracy and limits</h3>
+                        <ul className="text-xs text-foregroundGrey leading-relaxed list-disc pl-4 flex flex-col gap-1">
+                            <li>Move accuracy is based on the drop in win probability: 103.17 × e^(−0.0435 × drop) − 3.17, where the drop is measured in percentage points.</li>
+                            <li>Game accuracy is a weighted average of those moves, so a single blunder costs more than several small inaccuracies.</li>
+                            <li>The report scans quickly at depth 8, the main analysis uses the depth you choose, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
+                            <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </details>
+    )
+}

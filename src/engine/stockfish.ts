@@ -586,7 +586,7 @@ function couldBeSaved(chess: Chess, square: Square, color: Color) {
     return false
 }
 
-function isSacrifice(move: Move) {
+export function isSacrifice(move: Move) {
     const chess = new Chess(move.after)
     const chessBefore = new Chess(move.before)
 
@@ -799,7 +799,7 @@ export async function parsePosition(stockfish: Worker, chess: Chess, depth: numb
     }
 }
 
-export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
+export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
     return new Promise(async (resolve, reject) => {
         function handleAbort() {
             reject(new Error('canceled'))
@@ -871,6 +871,8 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
                     mateInWhite,
                 })
 
+                onMove?.(moves[moves.length - 1], moves.length - 1, totalMoves + 1)
+
                 previousStaticEvals = newPreviousStaticEvals
                 previousSacrifice = false
                 previousBestMoveSan = bestMoveSan
@@ -909,6 +911,8 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
                 whiteEval,
                 mateInWhite,
             })
+
+            onMove?.(moves[moves.length - 1], moves.length - 1, totalMoves + 1)
 
             if (!newPreviousStaticEvals || sacrifice === undefined) continue
 

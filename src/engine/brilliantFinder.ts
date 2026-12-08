@@ -1,0 +1,204 @@
+import { Chess } from "chess.js"
+import { getRatingLabel } from "./ratings"
+import { isSacrifice, parsePGN } from "./stockfish"
+import type { moveRating } from "./ratings"
+import type { move as EngineMove, openings } from "./stockfish"
+
+// A single game is small, so a low depth keeps the scan quick while still
+// catching the tactics that create great moves and brilliants.
+export const BRILLIANT_FINDER_DEPTH = 6
+
+export type BrilliantEventKind = "great" | "brilliant" | "missedGreat" | "missedBrilliant"
+
+export interface BrilliantEvent {
+    id: string,
+    kind: BrilliantEventKind,
+    ply: number,
+    moveNumber: number,
+    color: "w" | "b",
+    san: string,
+    rating: moveRating,
+    label: string,
+    comment: string,
+    evalPawns: number | null,
+    loss?: number,
+    bestSan?: string,
+}
+
+export interface BrilliantProgress {
+    percent: number,
+    ply: number,
+    total: number,
+}
+
+export interface BrilliantScanOptions {
+    worker: Worker,
+    pgn: string,
+    openings: openings,
+    signal: AbortSignal,
+    depth?: number,
+    onEvent?: (event: BrilliantEvent) => void,
+    onProgress?: (progress: BrilliantProgress) => void,
+}
+
+export interface BrilliantScanResult {
+    events: BrilliantEvent[],
+    totalMoves: number,
+    elapsedMs: number,
+    depth: number,
+}
+
+const GREAT_RATINGS: moveRating[] = ["great"]
+const BRILLIANT_RATINGS: moveRating[] = ["genius", "tacticalBrilliant", "terminalBrilliant"]
+const ERROR_RATINGS: moveRating[] = ["mistake", "blunder", "critical"]
+const WASTED_RATINGS: moveRating[] = ["mistake", "blunder", "critical", "basic"]
+
+// A missed chance has to actually cost something. The sacrifice threshold is
+// lower because a tactical sacrifice is rarer than an ordinary better move.
+const MISSED_BRILLIANT_LOSS = 1.5
+const MISSED_GREAT_LOSS = 2
+
+function moverEval(entry: EngineMove, mover: "w" | "b") {
+    if (entry.mateInWhite !== undefined && entry.mateInWhite !== null) {
+        const mateIn = mover === "w" ? entry.mateInWhite : -entry.mateInWhite
+        return mateIn > 0 ? 10 : -10
+    }
+
+    if (entry.whiteEval === undefined || entry.whiteEval === null) return null
+
+    return mover === "w" ? entry.whiteEval : -entry.whiteEval
+}
+
+function topMoveIsSacrifice(entry: EngineMove) {
+    if (!entry.bestMoveSan) return false
+
+    try {
+        const chess = new Chess(entry.fen)
+        const candidate = chess.moves({ verbose: true }).find(move => move.san === entry.bestMoveSan)
+        return candidate ? isSacrifice(candidate) : false
+    } catch {
+        return false
+    }
+}
+
+function formatPawns(value: number) {
+    return `${value >= 0 ? "+" : ""}${value.toFixed(1)}`
+}
+
+/**
+ * Scans a game move by move at low depth, streaming every great and brilliant
+ * as it is found and flagging the sacrifices and punished mistakes that were
+ * missed. Results are returned in chronological order.
+ */
+export async function runBrilliantScan(options: BrilliantScanOptions): Promise<BrilliantScanResult> {
+    const depth = options.depth ?? BRILLIANT_FINDER_DEPTH
+    const started = Date.now()
+    const events: BrilliantEvent[] = []
+
+    let totalEntries = 0
+    let previous: EngineMove | null = null
+
+    function emit(event: BrilliantEvent) {
+        events.push(event)
+        options.onEvent?.(event)
+    }
+
+    await parsePGN(
+        options.worker,
+        options.pgn,
+        depth,
+        options.openings,
+        percent => {
+            const total = Math.max(0, totalEntries - 1)
+            const ply = total ? Math.round((percent / 100) * total) : 0
+
+            options.onProgress?.({ percent: Math.min(99, percent), ply, total })
+        },
+        options.signal,
+        (entry, index, total) => {
+            totalEntries = total
+
+            if (index === 0) {
+                previous = entry
+                return
+            }
+
+            const mover = index % 2 === 1 ? "w" : "b"
+            const moveNumber = Math.ceil(index / 2)
+            const before = previous
+            const afterPawns = moverEval(entry, mover)
+            const rating = entry.moveRating
+
+            if (rating && (GREAT_RATINGS.includes(rating) || BRILLIANT_RATINGS.includes(rating))) {
+                emit({
+                    id: `${index}-found`,
+                    kind: BRILLIANT_RATINGS.includes(rating) ? "brilliant" : "great",
+                    ply: index,
+                    moveNumber,
+                    color: mover,
+                    san: entry.san ?? "",
+                    rating,
+                    label: getRatingLabel(rating),
+                    comment: entry.comment ?? "",
+                    evalPawns: afterPawns,
+                })
+
+                previous = entry
+                return
+            }
+
+            if (before?.bestMoveSan && before.bestMoveSan !== entry.san) {
+                const beforePawns = moverEval(before, mover)
+                const loss = beforePawns !== null && afterPawns !== null ? beforePawns - afterPawns : 0
+                const alreadyLost = beforePawns !== null && beforePawns <= -3
+
+                if (!alreadyLost && loss >= MISSED_BRILLIANT_LOSS && topMoveIsSacrifice(before)) {
+                    emit({
+                        id: `${index}-missed-brilliant`,
+                        kind: "missedBrilliant",
+                        ply: index,
+                        moveNumber,
+                        color: mover,
+                        san: entry.san ?? "",
+                        rating: "genius",
+                        label: "Missed brilliant",
+                        comment: `The engine wanted the sacrifice ${before.bestMoveSan}; ${entry.san ?? "the played move"} gave up ${loss.toFixed(1)} pawns (${formatPawns(beforePawns ?? 0)} → ${formatPawns(afterPawns ?? 0)}).`,
+                        evalPawns: afterPawns,
+                        loss,
+                        bestSan: before.bestMoveSan,
+                    })
+                } else if (
+                    before.moveRating
+                    && ERROR_RATINGS.includes(before.moveRating)
+                    && rating
+                    && WASTED_RATINGS.includes(rating)
+                    && loss >= MISSED_GREAT_LOSS
+                ) {
+                    emit({
+                        id: `${index}-missed-great`,
+                        kind: "missedGreat",
+                        ply: index,
+                        moveNumber,
+                        color: mover,
+                        san: entry.san ?? "",
+                        rating: "great",
+                        label: "Missed great",
+                        comment: `The ${getRatingLabel(before.moveRating).toLowerCase()} before this move went unpunished: ${before.bestMoveSan} was the move, ${entry.san ?? "the played move"} lost ${loss.toFixed(1)} pawns.`,
+                        evalPawns: afterPawns,
+                        loss,
+                        bestSan: before.bestMoveSan,
+                    })
+                }
+            }
+
+            previous = entry
+        }
+    )
+
+    return {
+        events,
+        totalMoves: Math.max(0, totalEntries - 1),
+        elapsedMs: Date.now() - started,
+        depth,
+    }
+}
