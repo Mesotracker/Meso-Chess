@@ -23,7 +23,6 @@ export const REPORT_RANGES: ReportRangeOption[] = [
 // A report is a quick scan, not a full game review. Depth 8 keeps a batch of
 // games fast while still seeing the tactics that create blunders and brilliants.
 export const REPORT_DEPTH = 8
-export const MAX_REPORT_GAMES = 100
 
 const CHESS_COM_API = "https://api.chess.com/pub"
 
@@ -57,9 +56,13 @@ export interface ReportArchive {
     url: string,
 }
 
+export interface ReportWindow {
+    start: number,
+    end: number,
+}
+
 export interface FetchedReportGames {
     games: ChessComGame[],
-    capped: boolean,
     archives: ReportArchive[],
 }
 
@@ -258,7 +261,7 @@ function getResult(game: ChessComGame, color: "w" | "b"): "win" | "loss" | "draw
     return "draw"
 }
 
-export async function fetchReportGames(username: string, range: ReportRange, signal: AbortSignal, onProgress?: (message: string) => void, day?: ReportDay): Promise<FetchedReportGames> {
+export async function fetchReportGames(username: string, range: ReportRange, signal: AbortSignal, onProgress?: (message: string) => void, window?: ReportWindow): Promise<FetchedReportGames> {
     const player = username.trim()
     if (!player) throw new ReportError("Enter a Chess.com username.")
 
@@ -267,8 +270,8 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     const archives = await fetchReportArchives(player, signal)
 
     const cutoff = getCutoff(range, Date.now())
-    const windowStart = day ? day.start : cutoff
-    const windowEnd = day ? day.end : Infinity
+    const windowStart = window ? window.start : cutoff
+    const windowEnd = window ? window.end : Infinity
 
     const relevant = archives.filter(archive => {
         const bounds = getMonthBounds(archive.url)
@@ -276,13 +279,13 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
         return bounds.end > windowStart && bounds.start < windowEnd
     })
 
-    if (!relevant.length) return { games: [], capped: false, archives }
+    if (!relevant.length) return { games: [], archives }
 
     const games: ChessComGame[] = []
     let monthsChecked = 0
 
-    // Newest months first, stopping as soon as the report has enough games.
-    // This keeps "all time" practical for accounts with years of archives.
+    // Newest months first. Every game in the window is kept: there is no
+    // per-report game cap, so the whole selected range is reviewed.
     for (let i = relevant.length - 1; i >= 0; i--) {
         throwIfAborted(signal)
 
@@ -301,17 +304,11 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
         monthsChecked++
         onProgress?.(`Checked ${monthsChecked} ${monthsChecked === 1 ? "month" : "months"} · ${games.length} games found`)
 
-        if (games.length >= MAX_REPORT_GAMES) break
     }
 
     const sorted = games.sort((a, b) => b.end_time - a.end_time)
-    const selected = sorted.slice(0, MAX_REPORT_GAMES)
 
-    return {
-        games: selected,
-        capped: sorted.length > MAX_REPORT_GAMES || monthsChecked < relevant.length,
-        archives,
-    }
+    return { games: sorted, archives }
 }
 
 export async function fetchRecentReportGames(username: string, limit: number, signal: AbortSignal): Promise<ReportGamePreview[]> {

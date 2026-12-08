@@ -7,19 +7,18 @@ import {
     fetchReportGames,
     fetchReportMonthDayCounts,
     fetchReportOpenings,
-    MAX_REPORT_GAMES,
     reportDayFromKey,
     REPORT_DEPTH,
     REPORT_RANGES,
     ReportError,
     summarizeReport,
 } from "@/engine/playerReport"
-import type { ReportArchive, ReportDay, ReportGame, ReportRange } from "@/engine/playerReport"
+import type { ReportArchive, ReportGame, ReportRange } from "@/engine/playerReport"
 import { prepareStockfish } from "@/engine/stockfish"
 import { getAproxMemory } from "@/engine/wasmChecks"
 import ReportCalendar from "./reportCalendar"
 import ReportResults from "./reportResults"
-import { formatReportDate, formatReportDayKey } from "./format"
+import { formatReportDate, formatReportDay, formatReportDayKey } from "./format"
 
 type ReportStatus = "idle" | "fetching" | "starting" | "analyzing" | "done" | "empty"
 
@@ -36,7 +35,25 @@ interface CurrentGame {
 interface RangeScan {
     games: ReportGame[],
     skipped: number,
-    capped: boolean,
+}
+
+// A day or a week picked from the calendar. The report fetches and analyzes
+// only the games that ended inside this window.
+interface ReportSlice {
+    start: number,
+    end: number,
+    label: string,
+    dayKey: string | null,
+    weekStart: string | null,
+}
+
+function formatWeekLabel(start: number, end: number) {
+    const endTime = end - 1
+    const sameYear = new Date(start).getFullYear() === new Date(endTime).getFullYear()
+
+    return sameYear
+        ? `Week of ${formatReportDay(start)} – ${formatReportDate(endTime)}`
+        : `Week of ${formatReportDate(start)} – ${formatReportDate(endTime)}`
 }
 
 function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
@@ -64,14 +81,13 @@ export default function PlayerReport() {
     const [currentGame, setCurrentGame] = useState<CurrentGame | null>(null)
     const [games, setGames] = useState<ReportGame[]>([])
     const [skipped, setSkipped] = useState(0)
-    const [capped, setCapped] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [calendarArchives, setCalendarArchives] = useState<ReportArchive[]>([])
     const [calendarCounts, setCalendarCounts] = useState<Record<string, number>>({})
     const [calendarLoaded, setCalendarLoaded] = useState<Record<string, boolean>>({})
     const [calendarLoadingMonth, setCalendarLoadingMonth] = useState<string | null>(null)
     const [calendarFailedMonth, setCalendarFailedMonth] = useState<string | null>(null)
-    const [activeDay, setActiveDay] = useState<ReportDay | null>(null)
+    const [activeSlice, setActiveSlice] = useState<ReportSlice | null>(null)
 
     const abortRef = useRef<AbortController | null>(null)
     const workerRef = useRef<Worker | null>(null)
@@ -150,7 +166,7 @@ export default function PlayerReport() {
         } catch { }
     }
 
-    async function startReport(player: string, reportRange: ReportRange, day: ReportDay | null) {
+    async function startReport(player: string, reportRange: ReportRange, slice: ReportSlice | null) {
         if (running || abortRef.current) return
 
         if (!player) {
@@ -158,7 +174,7 @@ export default function PlayerReport() {
             return
         }
 
-        if (!day) {
+        if (!slice) {
             localStorage.setItem("reportUsername", player)
             rangeScanRef.current = null
             calendarAbortRef.current?.abort()
@@ -172,12 +188,11 @@ export default function PlayerReport() {
 
         setResultUsername(player)
         setResultRange(reportRange)
-        setActiveDay(day)
+        setActiveSlice(slice)
 
         setError(null)
         setGames([])
         setSkipped(0)
-        setCapped(false)
         setProgress(0)
         setCurrentGame(null)
         setMessage("Fetching game archives…")
@@ -190,9 +205,15 @@ export default function PlayerReport() {
         let skippedGames = 0
 
         try {
-            const fetched = await fetchReportGames(player, reportRange, controller.signal, setMessage, day ?? undefined)
+            const fetched = await fetchReportGames(
+                player,
+                reportRange,
+                controller.signal,
+                setMessage,
+                slice ? { start: slice.start, end: slice.end } : undefined
+            )
 
-            if (!day) setCalendarArchives(fetched.archives)
+            if (!slice) setCalendarArchives(fetched.archives)
 
             if (!fetched.games.length) {
                 setStatus("empty")
@@ -200,7 +221,6 @@ export default function PlayerReport() {
                 return
             }
 
-            setCapped(fetched.capped)
             setStatus("starting")
             setMessage("Loading the analysis engine…")
 
@@ -255,13 +275,13 @@ export default function PlayerReport() {
             setSkipped(skippedGames)
 
             if (!analyzed.length) {
-                throw new ReportError(day
-                    ? `None of the games on ${formatReportDayKey(day.key)} could be analyzed. Try another day.`
+                throw new ReportError(slice
+                    ? `None of the games in ${slice.label} could be analyzed. Try another day or week.`
                     : "None of the games in this range could be analyzed. Try a different range or player.")
             }
 
-            if (!day) {
-                rangeScanRef.current = { games: analyzed, skipped: skippedGames, capped: fetched.capped }
+            if (!slice) {
+                rangeScanRef.current = { games: analyzed, skipped: skippedGames }
             }
 
             setProgress(100)
@@ -298,7 +318,33 @@ export default function PlayerReport() {
 
     function analyzeDay(key: string) {
         if (running || !resultUsername) return
-        void startReport(resultUsername, resultRange, reportDayFromKey(key))
+
+        const day = reportDayFromKey(key)
+
+        void startReport(resultUsername, resultRange, {
+            start: day.start,
+            end: day.end,
+            label: formatReportDayKey(key),
+            dayKey: key,
+            weekStart: null,
+        })
+    }
+
+    function analyzeWeek(weekStart: string) {
+        if (running || !resultUsername) return
+
+        const start = reportDayFromKey(weekStart).start
+        const endDate = new Date(start)
+        endDate.setDate(endDate.getDate() + 7)
+        const end = endDate.getTime()
+
+        void startReport(resultUsername, resultRange, {
+            start,
+            end,
+            label: formatWeekLabel(start, end),
+            dayKey: null,
+            weekStart,
+        })
     }
 
     function showRange() {
@@ -311,10 +357,9 @@ export default function PlayerReport() {
             return
         }
 
-        setActiveDay(null)
+        setActiveSlice(null)
         setGames(cached.games)
         setSkipped(cached.skipped)
-        setCapped(cached.capped)
         setProgress(100)
         setError(null)
         setStatus("done")
@@ -376,8 +421,8 @@ export default function PlayerReport() {
                 </div>
 
                 <p className="text-xs text-foregroundGrey">
-                    Quick scan at depth {REPORT_DEPTH}. Up to {MAX_REPORT_GAMES} of the newest standard games are analyzed per report.
-                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts, and you can browse back through every archived month. A rating methodology panel with graphs is included at the end of every report.
+                    Quick scan at depth {REPORT_DEPTH}. Every standard game in the selected range is analyzed.
+                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts: browse any archived month, then click a day or a week to review it. A rating methodology panel with graphs is included at the end of every report.
                 </p>
             </form>
 
@@ -419,13 +464,13 @@ export default function PlayerReport() {
 
             {status === "empty" ? (
                 <div className="bg-backgroundBox rounded-borderRoundness p-6 flex flex-col gap-2 items-center text-center">
-                    <span className="font-extrabold text-xl">{activeDay ? "No games on this day" : "No standard games found"}</span>
+                    <span className="font-extrabold text-xl">{activeSlice ? "No games in this selection" : "No standard games found"}</span>
                     <span className="text-sm text-foregroundGrey">
-                        {activeDay
-                            ? `${formatReportDayKey(activeDay.key)} has no standard games in the scanned archives. Go back to the full range to pick another day.`
+                        {activeSlice
+                            ? `${activeSlice.label} has no standard games in the scanned archives. Go back to the full range to pick another day or week.`
                             : "Try a longer time range or check that the username is spelled correctly."}
                     </span>
-                    {activeDay ? (
+                    {activeSlice ? (
                         <button type="button" onClick={showRange} className="mt-1 px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-sm font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors">
                             Back to full range
                         </button>
@@ -441,8 +486,10 @@ export default function PlayerReport() {
                     loadingMonth={calendarLoadingMonth}
                     failedMonth={calendarFailedMonth}
                     onLoadMonth={loadCalendarMonth}
-                    selectedDay={activeDay?.key ?? null}
+                    selectedDay={activeSlice?.dayKey ?? null}
+                    selectedWeekStart={activeSlice?.weekStart ?? null}
                     onSelectDay={analyzeDay}
+                    onSelectWeek={analyzeWeek}
                     busy={running}
                 />
             ) : ""}
@@ -452,8 +499,7 @@ export default function PlayerReport() {
                     summary={summary}
                     username={resultUsername}
                     rangeLabel={rangeLabel}
-                    dayLabel={activeDay ? formatReportDayKey(activeDay.key) : null}
-                    capped={capped}
+                    sliceLabel={activeSlice?.label ?? null}
                     skipped={skipped}
                     onShowRange={showRange}
                 />

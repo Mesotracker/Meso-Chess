@@ -27,6 +27,21 @@ function dayLabel(month: string, day: number) {
     return `${MONTH_NAMES[monthNumber - 1]} ${day}, ${year}`
 }
 
+function keyLabel(key: string) {
+    const [year, month, day] = key.split("-").map(Number)
+    return `${MONTH_NAMES[month - 1]} ${day}, ${year}`
+}
+
+// Monday of the week that holds this day. A week can start in the month
+// before the one on screen, which is why the key is built from a real date.
+function weekStartKey(month: string, day: number) {
+    const { year, monthNumber } = getMonthParts(month)
+    const date = new Date(year, monthNumber - 1, day)
+    date.setDate(date.getDate() - ((date.getDay() + 6) % 7))
+
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 function monthStartOffset(month: string) {
     const { year, monthNumber } = getMonthParts(month)
     return (new Date(year, monthNumber - 1, 1).getDay() + 6) % 7
@@ -58,12 +73,16 @@ export default function ReportCalendar(props: {
     failedMonth: string | null,
     onLoadMonth: (month: string) => void,
     selectedDay: string | null,
+    selectedWeekStart: string | null,
     onSelectDay: (key: string) => void,
+    onSelectWeek: (weekStart: string) => void,
     busy?: boolean,
 }) {
-    const { months, counts, loadedMonths, loadingMonth, failedMonth, onLoadMonth, selectedDay, onSelectDay, busy } = props
+    const { months, counts, loadedMonths, loadingMonth, failedMonth, onLoadMonth, selectedDay, selectedWeekStart, onSelectDay, onSelectWeek, busy } = props
 
     const [viewMonth, setViewMonth] = useState<string | null>(null)
+    const [selectMode, setSelectMode] = useState<"day" | "week">("day")
+    const [hoveredWeekKey, setHoveredWeekKey] = useState<string | null>(null)
 
     const selectedMonth = selectedDay?.slice(0, 7) ?? null
     const fallbackMonth = selectedMonth && months.includes(selectedMonth) ? selectedMonth : months[months.length - 1]
@@ -99,11 +118,26 @@ export default function ReportCalendar(props: {
                     <h2 className="font-extrabold text-lg text-foreground">Game calendar</h2>
                     <p className="text-xs text-foregroundGrey">
                         {busy
-                            ? "Standard games finished per day in the shown month. Click a day once the scan finishes."
-                            : "Standard games finished per day in the shown month. Click a day to analyze it, or browse earlier months with the arrows."}
+                            ? "Standard games finished per day in the shown month. Pick a day or a week once the scan finishes."
+                            : selectMode === "week"
+                                ? "Click any day to analyze that whole week, Monday to Sunday. Use the arrows to pick another month."
+                                : "Standard games finished per day in the shown month. Click a day to analyze it, or browse earlier months with the arrows."}
                     </p>
                 </div>
-                <div className="flex flex-row items-center gap-1">
+                <div className="flex flex-row flex-wrap items-center justify-end gap-1">
+                    <div role="group" aria-label="Select a day or a week" className="flex flex-row items-center gap-0.5 mr-1 rounded-borderRoundness bg-backgroundBoxBox p-0.5">
+                        {(["day", "week"] as const).map(mode => (
+                            <button
+                                key={mode}
+                                type="button"
+                                aria-pressed={selectMode === mode}
+                                onClick={() => setSelectMode(mode)}
+                                className={`px-2.5 py-1 rounded-borderRoundness text-xs font-bold transition-colors ${selectMode === mode ? "bg-backgroundBoxBoxHighlighted text-black" : "text-foregroundGrey hover:text-foregroundHighlighted"}`}
+                            >
+                                {mode === "day" ? "Days" : "Weeks"}
+                            </button>
+                        ))}
+                    </div>
                     <button
                         type="button"
                         onClick={() => changeMonth(-1)}
@@ -135,22 +169,32 @@ export default function ReportCalendar(props: {
 
                     const key = `${month}-${pad(day)}`
                     const count = counts[key] ?? 0
-                    const selected = selectedDay === key
+                    const weekKey = weekStartKey(month, day)
+                    const selected = selectedDay === key || selectedWeekStart === weekKey
+                    const hovered = selectMode === "week" && hoveredWeekKey === weekKey
                     const level = count === 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((count / maxCount) * 4)))
-                    const label = count
-                        ? `${count} ${count === 1 ? "game" : "games"} on ${dayLabel(month, day)} · Analyze this day`
+                    const dayText = count
+                        ? `${count} ${count === 1 ? "game" : "games"} on ${dayLabel(month, day)}`
                         : `No games on ${dayLabel(month, day)}`
+                    const label = selectMode === "week"
+                        ? `${dayText} · Analyze the week starting ${keyLabel(weekKey)}`
+                        : count ? `${dayText} · Analyze this day` : dayText
 
                     return (
                         <button
                             key={key}
                             type="button"
-                            disabled={!loaded || !count || busy}
-                            aria-pressed={selected}
+                            disabled={!loaded || busy || (selectMode === "day" && !count)}
+                            aria-pressed={selectMode === "week" ? selectedWeekStart === weekKey : selectedDay === key}
                             aria-label={label}
                             title={label}
-                            onClick={() => onSelectDay(key)}
-                            style={count ? { backgroundColor: HEAT_COLORS[level] } : undefined}
+                            onClick={() => selectMode === "week" ? onSelectWeek(weekKey) : onSelectDay(key)}
+                            onMouseEnter={() => setHoveredWeekKey(weekKey)}
+                            onMouseLeave={() => setHoveredWeekKey(null)}
+                            style={{
+                                ...(count ? { backgroundColor: HEAT_COLORS[level] } : undefined),
+                                ...(hovered ? { boxShadow: "inset 0 0 0 1px rgba(129, 182, 76, 0.55)" } : undefined),
+                            }}
                             className={`relative aspect-square min-w-0 rounded-borderRoundness p-1 flex flex-col justify-between text-left transition-[filter,box-shadow] disabled:cursor-default ${count ? "cursor-pointer hover:brightness-125" : "bg-backgroundBoxBox"} ${selected ? "ring-2 ring-foregroundHighlighted" : ""}`}
                         >
                             <span className={`text-[10px] leading-none font-bold ${count ? "text-foreground" : "text-foregroundGrey opacity-60"}`}>{day}</span>

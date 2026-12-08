@@ -1,6 +1,6 @@
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportGame, ReportSummary } from "@/engine/playerReport"
-import { MAX_REPORT_GAMES, REPORT_PHASES } from "@/engine/playerReport"
+import { REPORT_PHASES } from "@/engine/playerReport"
 import RatingSVG from "../svg/rating"
 import RatingMethodology from "./ratingMethodology"
 import MovePie from "./movePie"
@@ -61,12 +61,11 @@ export default function ReportResults(props: {
     summary: ReportSummary,
     username: string,
     rangeLabel: string,
-    dayLabel: string | null,
-    capped: boolean,
+    sliceLabel: string | null,
     skipped: number,
     onShowRange: () => void,
 }) {
-    const { summary, username, rangeLabel, dayLabel, capped, skipped, onShowRange } = props
+    const { summary, username, rangeLabel, sliceLabel, skipped, onShowRange } = props
     const { bestGame, record } = summary
 
     const phasesWithElo = REPORT_PHASES
@@ -82,13 +81,13 @@ export default function ReportResults(props: {
                 <div className="min-w-0">
                     <h2 className="text-2xl font-extrabold text-foreground break-words">{username}</h2>
                     <p className="text-sm text-foregroundGrey">
-                        {dayLabel
-                            ? `${dayLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
-                            : `${rangeLabel} · ${summary.games.length} standard games scanned${capped ? ` (most recent ${MAX_REPORT_GAMES})` : ""}`}
+                        {sliceLabel
+                            ? `${sliceLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
+                            : `${rangeLabel} · ${summary.games.length} standard games scanned`}
                     </p>
                 </div>
                 <div className="flex flex-row flex-wrap items-center gap-3">
-                    {dayLabel ? (
+                    {sliceLabel ? (
                         <button type="button" onClick={onShowRange} className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline">← Back to {rangeLabel}</button>
                     ) : ""}
                     <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" target="_blank" rel="noreferrer" href={`https://www.chess.com/member/${encodeURIComponent(username)}`}>Chess.com profile ↗</a>
