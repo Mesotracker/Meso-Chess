@@ -30,7 +30,7 @@ interface ChessComPlayerSide {
     result: string,
 }
 
-interface ChessComGame {
+export interface ChessComGame {
     url: string,
     pgn: string,
     end_time: number,
@@ -307,42 +307,47 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     return { games: sorted, archives }
 }
 
-export async function fetchRecentReportGames(username: string, limit: number, signal: AbortSignal): Promise<ReportGamePreview[]> {
+// Newest standard games on the account, up to the requested limit. Newest
+// archive first, and the month cap keeps an account full of variant games from
+// walking years back.
+export async function fetchRecentFullReportGames(username: string, limit: number, signal: AbortSignal): Promise<ChessComGame[]> {
     const player = username.trim()
     if (!player) throw new ReportError("Enter a Chess.com username.")
 
     const archives = await fetchReportArchives(player, signal)
-    const previews: ReportGamePreview[] = []
+    const games: ChessComGame[] = []
     let monthsRead = 0
 
-    // Newest archive first. One month is usually enough for the picker, and the
-    // loop stops as soon as it has the requested number of standard games. The
-    // month cap keeps an account full of variant games from walking years back.
-    for (let i = archives.length - 1; i >= 0 && previews.length < limit && monthsRead < 12; i--) {
+    for (let i = archives.length - 1; i >= 0 && games.length < limit && monthsRead < 12; i--) {
         throwIfAborted(signal)
         monthsRead++
 
         const archive = await fetchJson<{ games: ChessComGame[] }>(archives[i].url, signal)
-        const games = (Array.isArray(archive.games) ? archive.games : [])
+        const monthGames = (Array.isArray(archive.games) ? archive.games : [])
             .filter(isStandardGame)
             .sort((a, b) => b.end_time - a.end_time)
 
-        for (const game of games) {
-            if (previews.length >= limit) break
-
-            previews.push({
-                url: game.url,
-                pgn: game.pgn,
-                endTime: game.end_time * 1000,
-                timeClass: game.time_class,
-                rated: game.rated,
-                white: { name: game.white.username, rating: game.white.rating, result: game.white.result },
-                black: { name: game.black.username, rating: game.black.rating, result: game.black.result },
-            })
+        for (const game of monthGames) {
+            if (games.length >= limit) break
+            games.push(game)
         }
     }
 
-    return previews
+    return games
+}
+
+export async function fetchRecentReportGames(username: string, limit: number, signal: AbortSignal): Promise<ReportGamePreview[]> {
+    const games = await fetchRecentFullReportGames(username, limit, signal)
+
+    return games.map(game => ({
+        url: game.url,
+        pgn: game.pgn,
+        endTime: game.end_time * 1000,
+        timeClass: game.time_class,
+        rated: game.rated,
+        white: { name: game.white.username, rating: game.white.rating, result: game.white.result },
+        black: { name: game.black.username, rating: game.black.rating, result: game.black.result },
+    }))
 }
 
 export function createReportEngine() {

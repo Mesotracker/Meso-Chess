@@ -16,6 +16,7 @@ import {
 } from "@/engine/accuracy"
 import { RATING_META } from "@/engine/ratings"
 import type { moveRating } from "@/engine/ratings"
+import DepthComparison from "./depthComparison"
 
 const WIDTH = 560
 const HEIGHT = 210
@@ -86,8 +87,8 @@ function ChartCard(props: { title: string, caption: string, children: React.Reac
     )
 }
 
-export default function RatingMethodology(props: { className?: string }) {
-    const { className = "" } = props
+export default function RatingMethodology(props: { className?: string, username?: string }) {
+    const { className = "", username } = props
 
     return (
         <details className={`bg-backgroundBox rounded-borderRoundness p-4 group ${className}`}>
@@ -108,6 +109,8 @@ export default function RatingMethodology(props: { className?: string }) {
                     how many moves were actually rated, and the kind of moves that were played. It is deliberately cautious: short games and short phases are
                     pulled toward {PRIOR_RATING} Elo, and rewards for flashy moves are capped.
                 </p>
+
+                <DepthComparison username={username} />
 
                 <ChartCard
                     title="Accuracy → base rating"
@@ -228,6 +231,7 @@ export default function RatingMethodology(props: { className?: string }) {
                             <li>Move accuracy is based on the drop in win probability: 103.17 × e^(−0.0435 × drop) − 3.17, where the drop is measured in percentage points.</li>
                             <li>Game accuracy is a weighted average of those moves, so a single blunder costs more than several small inaccuracies.</li>
                             <li>The report scans at the depth level you choose (8, 12 or 16), the main analysis uses its own depth setting, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
+                            <li>Deeper scans see more tactics, so the same game can get a different accuracy and rating at each depth. The comparison above measures that change on your own games.</li>
                             <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
                         </ul>
                     </div>

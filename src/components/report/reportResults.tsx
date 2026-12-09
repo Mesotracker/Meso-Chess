@@ -300,7 +300,7 @@ export default function ReportResults(props: {
                 </div>
             </div>
 
-            <RatingMethodology />
+            <RatingMethodology username={username} />
 
             {skipped > 0 ? (
                 <p className="text-xs text-foregroundGrey">{skipped} {skipped === 1 ? "game was" : "games were"} skipped because the game could not be read.</p>
