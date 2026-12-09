@@ -20,10 +20,6 @@ export const REPORT_RANGES: ReportRangeOption[] = [
     { id: "all", label: "All time", title: "Newest games on the account, back to the first archived month", days: null },
 ]
 
-// A report is a quick scan, not a full game review. Depth 8 keeps a batch of
-// games fast while still seeing the tactics that create blunders and brilliants.
-export const REPORT_DEPTH = 8
-
 const CHESS_COM_API = "https://api.chess.com/pub"
 
 export class ReportError extends Error { }

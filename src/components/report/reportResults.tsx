@@ -62,10 +62,11 @@ export default function ReportResults(props: {
     username: string,
     rangeLabel: string,
     sliceLabel: string | null,
+    depth: number,
     skipped: number,
     onShowRange: () => void,
 }) {
-    const { summary, username, rangeLabel, sliceLabel, skipped, onShowRange } = props
+    const { summary, username, rangeLabel, sliceLabel, depth, skipped, onShowRange } = props
     const { bestGame, record } = summary
 
     const phasesWithElo = REPORT_PHASES
@@ -83,7 +84,8 @@ export default function ReportResults(props: {
                     <p className="text-sm text-foregroundGrey">
                         {sliceLabel
                             ? `${sliceLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
-                            : `${rangeLabel} · ${summary.games.length} standard games scanned`}
+                            : `${rangeLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} scanned`}
+                        {` · depth ${depth}`}
                     </p>
                 </div>
                 <div className="flex flex-row flex-wrap items-center gap-3">

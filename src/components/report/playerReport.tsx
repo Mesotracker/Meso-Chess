@@ -8,11 +8,12 @@ import {
     fetchReportMonthDayCounts,
     fetchReportOpenings,
     reportDayFromKey,
-    REPORT_DEPTH,
     REPORT_RANGES,
     ReportError,
     summarizeReport,
 } from "@/engine/playerReport"
+import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
+import DepthPicker from "@/components/depth/depthPicker"
 import type { ReportArchive, ReportGame, ReportRange } from "@/engine/playerReport"
 import { prepareStockfish } from "@/engine/stockfish"
 import { getAproxMemory } from "@/engine/wasmChecks"
@@ -73,8 +74,10 @@ function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
 export default function PlayerReport() {
     const [username, setUsername] = useState("")
     const [range, setRange] = useState<ReportRange>(DEFAULT_RANGE)
+    const [depth, setDepth] = useState(DEFAULT_DEPTH)
     const [resultUsername, setResultUsername] = useState("")
     const [resultRange, setResultRange] = useState<ReportRange>(DEFAULT_RANGE)
+    const [resultDepth, setResultDepth] = useState(DEFAULT_DEPTH)
     const [status, setStatus] = useState<ReportStatus>("idle")
     const [message, setMessage] = useState("")
     const [progress, setProgress] = useState(0)
@@ -140,6 +143,9 @@ export default function PlayerReport() {
 
         const savedRange = localStorage.getItem("reportRange")
         if (REPORT_RANGES.some(option => option.id === savedRange)) setRange(savedRange as ReportRange)
+
+        const savedDepth = Number(localStorage.getItem("reportDepth"))
+        if (DEPTH_LEVELS.some(level => level.depth === savedDepth)) setDepth(savedDepth)
     }, [])
 
     useEffect(() => {
@@ -153,6 +159,14 @@ export default function PlayerReport() {
     function changeRange(nextRange: ReportRange) {
         setRange(nextRange)
         localStorage.setItem("reportRange", nextRange)
+    }
+
+    function changeDepth(nextDepth: number) {
+        setDepth(nextDepth)
+        localStorage.setItem("reportDepth", String(nextDepth))
+
+        // A cached range scan was made at the old depth, so do not return to it.
+        rangeScanRef.current = null
     }
 
     function cancelReport() {
@@ -188,6 +202,7 @@ export default function PlayerReport() {
 
         setResultUsername(player)
         setResultRange(reportRange)
+        setResultDepth(depth)
         setActiveSlice(slice)
 
         setError(null)
@@ -256,7 +271,7 @@ export default function PlayerReport() {
                         worker,
                         game,
                         player,
-                        REPORT_DEPTH,
+                        depth,
                         openings,
                         controller.signal,
                         gameProgress => {
@@ -400,7 +415,7 @@ export default function PlayerReport() {
                     </button>
                 </div>
 
-                <div className="flex flex-row flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     {REPORT_RANGES.map(option => {
                         const selected = range === option.id
 
@@ -420,8 +435,13 @@ export default function PlayerReport() {
                     })}
                 </div>
 
+                <div className="flex flex-col vertical:flex-row vertical:items-center vertical:justify-between gap-2">
+                    <DepthPicker value={depth} onChange={changeDepth} disabled={running} label="Scan depth" />
+                    <span className="text-xs text-foregroundGrey">Quick is fastest. Deep is slowest but sees more tactics.</span>
+                </div>
+
                 <p className="text-xs text-foregroundGrey">
-                    Quick scan at depth {REPORT_DEPTH}. Every standard game in the selected range is analyzed.
+                    Every game is scanned at depth {depth}. Every standard game in the selected range is analyzed.
                     Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts: browse any archived month, then click a day or a week to review it. A rating methodology panel with graphs is included at the end of every report.
                 </p>
             </form>
@@ -500,6 +520,7 @@ export default function PlayerReport() {
                     username={resultUsername}
                     rangeLabel={rangeLabel}
                     sliceLabel={activeSlice?.label ?? null}
+                    depth={resultDepth}
                     skipped={skipped}
                     onShowRange={showRange}
                 />

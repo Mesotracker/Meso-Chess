@@ -227,7 +227,7 @@ export default function RatingMethodology(props: { className?: string }) {
                         <ul className="text-xs text-foregroundGrey leading-relaxed list-disc pl-4 flex flex-col gap-1">
                             <li>Move accuracy is based on the drop in win probability: 103.17 × e^(−0.0435 × drop) − 3.17, where the drop is measured in percentage points.</li>
                             <li>Game accuracy is a weighted average of those moves, so a single blunder costs more than several small inaccuracies.</li>
-                            <li>The report scans quickly at depth 8, the main analysis uses the depth you choose, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
+                            <li>The report scans at the depth level you choose (8, 12 or 16), the main analysis uses its own depth setting, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
                             <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
                         </ul>
                     </div>

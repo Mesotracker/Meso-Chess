@@ -9,6 +9,7 @@ import { ConfigContext } from "@/context/config"
 import Link from "next/link"
 import Chart from "../svg/chart"
 import Star from "../svg/star"
+import Puzzle from "../svg/puzzle"
 
 export const DONATE_URL = "https://www.paypal.com/donate/?hosted_button_id=S8SWJBNYZ2WFW"
 
@@ -94,6 +95,10 @@ export default function Nav() {
                     <Link draggable={false} href="/brilliant" aria-label="Brilliant finder" title="Brilliant finder" onMouseEnter={() => setOpenedMenu(null)} className="group text-lg outline-none font-bold navTop:px-3 navTop:py-2 p-1.5 hover:bg-backgroundBoxHover hover:text-foregroundHighlighted transition-colors flex flex-row gap-2">
                         <Star class="fill-foregroundGrey group-hover:fill-foregroundHighlighted transition-colors" size={30} />
                         <div className="h-fit w-fit reduceNav:block hidden">Brilliant finder</div>
+                    </Link>
+                    <Link draggable={false} href="/puzzles" aria-label="Puzzle set" title="Puzzle set" onMouseEnter={() => setOpenedMenu(null)} className="group text-lg outline-none font-bold navTop:px-3 navTop:py-2 p-1.5 hover:bg-backgroundBoxHover hover:text-foregroundHighlighted transition-colors flex flex-row gap-2">
+                        <Puzzle class="fill-foregroundGrey group-hover:fill-foregroundHighlighted transition-colors" size={30} />
+                        <div className="h-fit w-fit reduceNav:block hidden">Puzzles</div>
                     </Link>
                 </div>
                 <div className="flex navTop:flex-col flex-row text-sm font-bold navTop:w-full navTop:h-fit">
