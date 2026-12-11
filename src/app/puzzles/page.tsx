@@ -5,7 +5,7 @@ import ConfigContextProvider from "@/context/config"
 
 export const metadata: Metadata = {
     title: "Puzzle Set - MESO Chess",
-    description: "Turn a Chess.com player's great moves, brilliants and checkmates, found or missed, into a puzzle set to solve.",
+    description: "Turn a Chess.com player's great moves, brilliants and checkmates, found or missed, into a puzzle set to solve from the newest games or a report's date window.",
 }
 
 export default function PuzzlesPage() {
