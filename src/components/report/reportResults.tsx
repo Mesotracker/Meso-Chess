@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportGame, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
@@ -5,7 +6,7 @@ import RatingSVG from "../svg/rating"
 import RatingMethodology from "./ratingMethodology"
 import MovePie from "./movePie"
 import ReportTrend from "./reportTrend"
-import { capitalize, formatReportDate } from "./format"
+import { capitalize, formatReportDate, formatReportWindow } from "./format"
 
 function resultLabel(result: "win" | "loss" | "draw") {
     switch (result) {
@@ -69,6 +70,13 @@ export default function ReportResults(props: {
     const { summary, username, rangeLabel, sliceLabel, depth, skipped, onShowRange } = props
     const { bestGame, record } = summary
 
+    // Send the exact span of the analyzed games to the puzzle builder, so its
+    // sample comes from this report window instead of the newest games.
+    const windowStart = summary.games.length ? Math.min(...summary.games.map(game => game.endTime)) : 0
+    const windowEnd = summary.games.length ? Math.max(...summary.games.map(game => game.endTime)) + 1 : 0
+    const puzzleLabel = windowStart ? formatReportWindow(windowStart, windowEnd) : ""
+    const puzzleHref = `/puzzles?username=${encodeURIComponent(username)}&start=${windowStart}&end=${windowEnd}&depth=${depth}&label=${encodeURIComponent(puzzleLabel)}`
+
     const phasesWithElo = REPORT_PHASES
         .map(phase => ({ ...phase, entry: summary.phases[phase.id] }))
         .filter(phase => phase.entry.elo !== null)
@@ -91,6 +99,15 @@ export default function ReportResults(props: {
                 <div className="flex flex-row flex-wrap items-center gap-3">
                     {sliceLabel ? (
                         <button type="button" onClick={onShowRange} className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline">← Back to {rangeLabel}</button>
+                    ) : ""}
+                    {windowStart ? (
+                        <Link
+                            href={puzzleHref}
+                            className="h-9 px-3 flex items-center rounded-borderRoundness bg-backgroundBoxBox text-sm font-extrabold text-backgroundBoxBoxHighlightedHover hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
+                            title={`Build a puzzle set from ${puzzleLabel}`}
+                        >
+                            Puzzles from this window →
+                        </Link>
                     ) : ""}
                     <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" target="_blank" rel="noreferrer" href={`https://www.chess.com/member/${encodeURIComponent(username)}`}>Chess.com profile ↗</a>
                 </div>

@@ -2,15 +2,18 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import DepthPicker from "@/components/depth/depthPicker"
-import { formatReportDate } from "@/components/report/format"
+import { formatReportDate, formatReportWindow } from "@/components/report/format"
 import RatingSVG from "@/components/svg/rating"
 import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
 import {
     createReportEngine,
     fetchRecentReportGames,
+    fetchReportGames,
     fetchReportOpenings,
     ReportError,
+    toReportGamePreview,
 } from "@/engine/playerReport"
+import type { ReportGamePreview } from "@/engine/playerReport"
 import { analyzeGamePuzzles, getPuzzleLabel, isCheckmatePuzzle, isMissedPuzzle } from "@/engine/puzzleSet"
 import type { Puzzle } from "@/engine/puzzleSet"
 import { prepareStockfish } from "@/engine/stockfish"
@@ -39,6 +42,49 @@ interface CurrentGame {
     total: number,
     label: string,
     endTime: number,
+}
+
+// A date window sent from a report. The set samples games from this window
+// instead of the newest games on the account.
+interface PuzzleWindow {
+    start: number,
+    end: number,
+    label: string,
+}
+
+function parseWindowFromUrl(): { player: string, window: PuzzleWindow, depth: number | null } | null {
+    if (typeof window === "undefined") return null
+
+    const params = new URLSearchParams(window.location.search)
+    const player = params.get("username")?.trim() ?? ""
+    const start = Number(params.get("start"))
+    const end = Number(params.get("end"))
+
+    if (!player || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
+
+    const requestedDepth = Number(params.get("depth"))
+    const label = params.get("label")?.trim() || formatReportWindow(start, end)
+
+    return {
+        player,
+        window: { start, end, label },
+        depth: DEPTH_LEVELS.some(level => level.depth === requestedDepth) ? requestedDepth : null,
+    }
+}
+
+// Evenly spread the picks over the window, so the sample covers its whole
+// span and not only its newest games.
+function sampleWindowGames(games: ReportGamePreview[], limit: number): ReportGamePreview[] {
+    if (games.length <= limit) return games
+
+    const step = (games.length - 1) / (limit - 1)
+    const sampled: ReportGamePreview[] = []
+
+    for (let index = 0; index < limit; index++) {
+        sampled.push(games[Math.round(index * step)])
+    }
+
+    return sampled
 }
 
 function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
@@ -87,6 +133,10 @@ export default function PuzzleBuilder() {
     const [puzzles, setPuzzles] = useState<Puzzle[]>([])
     const [scannedGames, setScannedGames] = useState(0)
     const [skippedGames, setSkippedGames] = useState(0)
+    const [scanWindow, setScanWindow] = useState<PuzzleWindow | null>(null)
+    const [windowTotal, setWindowTotal] = useState(0)
+    const [resultWindow, setResultWindow] = useState<PuzzleWindow | null>(null)
+    const [resultWindowTotal, setResultWindowTotal] = useState(0)
     const [error, setError] = useState<string | null>(null)
     const [filter, setFilter] = useState<PuzzleFilter>("all")
     const [activeIndex, setActiveIndex] = useState(0)
@@ -142,7 +192,7 @@ export default function PuzzleBuilder() {
         setActiveIndex(0)
     }
 
-    const buildSet = useCallback(async (player: string, scanDepth: number) => {
+    const buildSet = useCallback(async (player: string, scanDepth: number, reportWindow: PuzzleWindow | null) => {
         if (abortRef.current) return
 
         setError(null)
@@ -155,7 +205,10 @@ export default function PuzzleBuilder() {
         setActiveIndex(0)
         setResultUsername(player)
         setResultDepth(scanDepth)
-        setMessage("Finding recent games…")
+        setResultWindow(reportWindow)
+        setResultWindowTotal(0)
+        setWindowTotal(0)
+        setMessage(reportWindow ? "Finding games in the report window…" : "Finding recent games…")
         setStatus("fetching")
 
         const controller = new AbortController()
@@ -166,7 +219,23 @@ export default function PuzzleBuilder() {
         let scanned = 0
 
         try {
-            const recent = await fetchRecentReportGames(player, PUZZLE_GAME_LIMIT, controller.signal)
+            let recent: ReportGamePreview[]
+
+            if (reportWindow) {
+                const fetched = await fetchReportGames(
+                    player,
+                    "all",
+                    controller.signal,
+                    progressMessage => setMessage(progressMessage),
+                    { start: reportWindow.start, end: reportWindow.end }
+                )
+
+                setWindowTotal(fetched.games.length)
+                setResultWindowTotal(fetched.games.length)
+                recent = sampleWindowGames(fetched.games.map(toReportGamePreview), PUZZLE_GAME_LIMIT)
+            } else {
+                recent = await fetchRecentReportGames(player, PUZZLE_GAME_LIMIT, controller.signal)
+            }
 
             if (!recent.length) {
                 setStatus("empty")
@@ -241,7 +310,9 @@ export default function PuzzleBuilder() {
             }
 
             if (!scanned) {
-                throw new ReportError("None of the recent games could be read. Try another player or another depth.")
+                throw new ReportError(reportWindow
+                    ? "None of the games in this window could be read. Try another player or another depth."
+                    : "None of the recent games could be read. Try another player or another depth.")
             }
 
             if (!collected.length) {
@@ -287,8 +358,42 @@ export default function PuzzleBuilder() {
             return
         }
 
-        void buildSet(player, depth)
+        void buildSet(player, depth, scanWindow)
     }
+
+    function clearWindow() {
+        if (running) return
+
+        setScanWindow(null)
+        setWindowTotal(0)
+
+        const url = new URL(window.location.href)
+        for (const key of ["username", "start", "end", "depth", "label"]) url.searchParams.delete(key)
+        window.history.replaceState(null, "", url.toString())
+    }
+
+    // A report link carries its date window. Open the set with that window and
+    // start the build once, so the button in the report is the only click.
+    useEffect(() => {
+        const parsed = parseWindowFromUrl()
+        if (!parsed) return
+
+        setUsername(parsed.player)
+        setScanWindow(parsed.window)
+
+        const savedDepth = Number(localStorage.getItem("puzzleDepth"))
+        const autoDepth = parsed.depth
+            ?? (DEPTH_LEVELS.some(level => level.depth === savedDepth) ? savedDepth : DEFAULT_DEPTH)
+
+        setDepth(autoDepth)
+        localStorage.setItem("puzzleDepth", String(autoDepth))
+
+        const timer = setTimeout(() => {
+            void buildSet(parsed.player, autoDepth, parsed.window)
+        }, 0)
+
+        return () => clearTimeout(timer)
+    }, [buildSet])
 
     const barWidth = status === "scanning" ? `${Math.max(1, progress)}%` : status === "starting" ? "12%" : "8%"
 
@@ -297,7 +402,7 @@ export default function PuzzleBuilder() {
             <div className="flex flex-col gap-1">
                 <h1 className="text-3xl font-extrabold text-foreground">Puzzle set</h1>
                 <p className="text-foregroundGrey">
-                    Build a puzzle set from a Chess.com player&apos;s recent games. Every great move, brilliant and checkmate that
+                    Build a puzzle set from a Chess.com player&apos;s games. Every great move, brilliant and checkmate that
                     was found or missed becomes a puzzle to solve.
                 </p>
             </div>
@@ -331,11 +436,35 @@ export default function PuzzleBuilder() {
                 <div className="flex flex-col vertical:flex-row vertical:items-center vertical:justify-between gap-2">
                     <DepthPicker value={depth} onChange={changeDepth} disabled={running} label="Scan depth" />
                     <p className="text-xs text-foregroundGrey">
-                        Scans the {PUZZLE_GAME_LIMIT} newest standard games and keeps up to {MAX_PUZZLES} puzzles. A higher depth is
-                        slower but finds more tactics.
+                        {scanWindow
+                            ? `Samples up to ${PUZZLE_GAME_LIMIT} standard games from the report window and keeps up to ${MAX_PUZZLES} puzzles.`
+                            : `Scans the ${PUZZLE_GAME_LIMIT} newest standard games and keeps up to ${MAX_PUZZLES} puzzles.`}{" "}
+                        A higher depth is slower but finds more tactics.
                     </p>
                 </div>
             </form>
+
+            {scanWindow ? (
+                <div className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col navTop:flex-row navTop:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                        <span className="text-[11px] uppercase tracking-wide font-bold text-foregroundGrey">Report window</span>
+                        <p className="font-extrabold text-foreground">{scanWindow.label}</p>
+                        <p className="text-xs text-foregroundGrey">
+                            {windowTotal
+                                ? `${windowTotal} standard ${windowTotal === 1 ? "game" : "games"} in this window. Up to ${PUZZLE_GAME_LIMIT} are sampled across it.`
+                                : `Games are sampled from this window instead of the newest games.`}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={clearWindow}
+                        disabled={running}
+                        className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBox text-sm font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                        Use newest games
+                    </button>
+                </div>
+            ) : ""}
 
             {error ? (
                 <div className="bg-lossRed text-white rounded-borderRoundness p-3 font-bold" role="alert">{error}</div>
@@ -377,8 +506,9 @@ export default function PuzzleBuilder() {
                 <div className="bg-backgroundBox rounded-borderRoundness p-6 flex flex-col gap-2 items-center text-center">
                     <span className="font-extrabold text-xl">No puzzles found</span>
                     <span className="text-sm text-foregroundGrey">
-                        The newest games had no great moves, brilliants or checkmates to turn into puzzles. Try another player,
-                        a higher depth, or a player with more recent games.
+                        {resultWindow
+                            ? `The games in ${resultWindow.label} had no great moves, brilliants or checkmates to turn into puzzles. Try another player, a higher depth, or another report window.`
+                            : "The newest games had no great moves, brilliants or checkmates to turn into puzzles. Try another player, a higher depth, or a player with more recent games."}
                     </span>
                 </div>
             ) : ""}
@@ -390,7 +520,10 @@ export default function PuzzleBuilder() {
                             <div className="min-w-0">
                                 <h2 className="text-2xl font-extrabold text-foreground break-words">Puzzle set for {resultUsername}</h2>
                                 <p className="text-sm text-foregroundGrey">
-                                    {puzzles.length} {puzzles.length === 1 ? "puzzle" : "puzzles"} · {scannedGames} {scannedGames === 1 ? "game" : "games"} scanned · depth {resultDepth}
+                                    {puzzles.length} {puzzles.length === 1 ? "puzzle" : "puzzles"} · depth {resultDepth}
+                                    {resultWindow
+                                        ? ` · ${scannedGames} ${scannedGames === 1 ? "game" : "games"} scanned · window ${resultWindow.label} (${resultWindowTotal} ${resultWindowTotal === 1 ? "game" : "games"})`
+                                        : ` · ${scannedGames} ${scannedGames === 1 ? "game" : "games"} scanned`}
                                     {skippedGames ? ` · ${skippedGames} skipped` : ""}
                                 </p>
                             </div>

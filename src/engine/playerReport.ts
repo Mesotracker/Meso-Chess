@@ -336,10 +336,8 @@ export async function fetchRecentFullReportGames(username: string, limit: number
     return games
 }
 
-export async function fetchRecentReportGames(username: string, limit: number, signal: AbortSignal): Promise<ReportGamePreview[]> {
-    const games = await fetchRecentFullReportGames(username, limit, signal)
-
-    return games.map(game => ({
+export function toReportGamePreview(game: ChessComGame): ReportGamePreview {
+    return {
         url: game.url,
         pgn: game.pgn,
         endTime: game.end_time * 1000,
@@ -347,7 +345,13 @@ export async function fetchRecentReportGames(username: string, limit: number, si
         rated: game.rated,
         white: { name: game.white.username, rating: game.white.rating, result: game.white.result },
         black: { name: game.black.username, rating: game.black.rating, result: game.black.result },
-    }))
+    }
+}
+
+export async function fetchRecentReportGames(username: string, limit: number, signal: AbortSignal): Promise<ReportGamePreview[]> {
+    const games = await fetchRecentFullReportGames(username, limit, signal)
+
+    return games.map(toReportGamePreview)
 }
 
 export function createReportEngine() {

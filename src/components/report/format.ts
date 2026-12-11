@@ -10,6 +10,16 @@ export function formatReportDay(timestamp: number) {
     return formatReportDate(timestamp, false)
 }
 
+// End is exclusive, so the last covered moment is end - 1.
+export function formatReportWindow(start: number, end: number) {
+    const endTime = end - 1
+    const sameYear = new Date(start).getFullYear() === new Date(endTime).getFullYear()
+
+    return sameYear
+        ? `${formatReportDay(start)} – ${formatReportDate(endTime)}`
+        : `${formatReportDate(start)} – ${formatReportDate(endTime)}`
+}
+
 export function formatReportDayKey(key: string) {
     const [year, month, day] = key.split("-").map(Number)
     return formatReportDate(new Date(year, month - 1, day).getTime())
