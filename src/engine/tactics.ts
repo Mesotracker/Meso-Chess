@@ -170,6 +170,26 @@ export function getForkTargets(chess: Chess, from: Square, color: Color): Target
     return targets
 }
 
+/**
+ * A fork only wins material when the forking piece can stay on its square.
+ * If the opponent can take it with a piece of equal or lower value, the
+ * exchange wins the forker back and saves both targets. A free capture also
+ * refutes the fork. This stops a defended fork square from looking critical.
+ */
+function isForkRefuted(after: Chess, move: Move) {
+    const forker = after.get(move.to)
+    if (!forker) return true
+
+    const captures = after.moves({ verbose: true }).filter(capture => capture.to === move.to)
+    if (!captures.length) return false
+
+    const defenders = after.attackers(move.to, move.color)
+    if (!defenders.length) return true
+
+    const cheapestAttacker = Math.min(...captures.map(capture => PIECE_VALUES[capture.piece]))
+    return cheapestAttacker <= PIECE_VALUES[forker.type]
+}
+
 export function getForkMoves(fen: string) {
     const chess = new Chess(fen)
     const forks: { move: Move, targets: Target[] }[] = []
@@ -178,8 +198,10 @@ export function getForkMoves(fen: string) {
     // no need to clone the board and apply every move again. The moved piece
     // always belongs to the side to move, so use its colour here.
     for (const move of chess.moves({ verbose: true })) {
-        const targets = getForkTargets(new Chess(move.after), move.to, move.color)
-        if (targets.length >= 2) forks.push({ move, targets })
+        const after = new Chess(move.after)
+        const targets = getForkTargets(after, move.to, move.color)
+        if (targets.length < 2 || isForkRefuted(after, move)) continue
+        forks.push({ move, targets })
     }
 
     return forks
