@@ -20,6 +20,23 @@ const OLD_RATINGS = [
     "forced",
 ] as const
 
+const PREVIOUS_RATINGS = [
+    "critical",
+    "blunder",
+    "mistake",
+    "basic",
+    "book",
+    "good",
+    "best",
+    "bestFork",
+    "bestPin",
+    "great",
+    "genius",
+    "tacticalBrilliant",
+    "terminalBrilliant",
+    "forced",
+] as const
+
 function serializeRatings(usedRatings: usedRatings) {
     return RATING_ORDER.map(rating => usedRatings[rating] ? 1 : 0).join('')
 }
@@ -41,8 +58,7 @@ function migrateOldRatings(serialized: string) {
         book: old.book,
         good: old.excellent,
         best: old.best,
-        bestFork: old.best,
-        bestPin: old.best,
+        tactical: old.best,
         great: old.great,
         genius: old.brilliant,
         tacticalBrilliant: old.brilliant,
@@ -64,11 +80,41 @@ function unserializeRatings(serialized: string) {
         return unserialized
     }
 
+    if (values.length === PREVIOUS_RATINGS.length && values.every(value => !isNaN(value))) {
+        return migratePreviousRatings(serialized)
+    }
+
     if (values.length === OLD_RATINGS.length && values.every(value => !isNaN(value))) {
         return migrateOldRatings(serialized)
     }
 
     throw new Error('Invalid serialized ratings')
+}
+
+function migratePreviousRatings(serialized: string) {
+    const values = serialized.split('').map(Number)
+    const previous: Record<typeof PREVIOUS_RATINGS[number], boolean> = {} as Record<typeof PREVIOUS_RATINGS[number], boolean>
+
+    PREVIOUS_RATINGS.forEach((rating, i) => {
+        previous[rating] = values[i] === 1
+    })
+
+    return {
+        ...defaultUsedRatings,
+        critical: previous.critical,
+        blunder: previous.blunder,
+        mistake: previous.mistake,
+        basic: previous.basic,
+        book: previous.book,
+        good: previous.good,
+        best: previous.best,
+        tactical: previous.bestFork || previous.bestPin,
+        great: previous.great,
+        genius: previous.genius,
+        tacticalBrilliant: previous.tacticalBrilliant,
+        terminalBrilliant: previous.terminalBrilliant,
+        forced: previous.forced,
+    }
 }
 
 export default function Ratings() {

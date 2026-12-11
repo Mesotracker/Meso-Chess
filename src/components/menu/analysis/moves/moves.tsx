@@ -20,7 +20,7 @@ function getRating(moveNumber: number, rating: moveRating | undefined, prevRatin
 
     if (rating === 'best' && prevRating === 'basic') return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
-    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'bestFork', 'bestPin']
+    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
 
     if (importantRatings.includes(rating)) return { rating, textClass: RATING_TEXT_COLORS[rating] }
 

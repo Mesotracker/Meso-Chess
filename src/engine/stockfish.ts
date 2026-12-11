@@ -1,6 +1,7 @@
 import { players } from "@/context/analyze";
-import { BISHOP, Chess, Color, KNIGHT, Move, PAWN, PieceSymbol, QUEEN, ROOK, Square, WHITE } from "chess.js";
-import { countAllowedForks, countFutureTacticReplies, getWinningMajorCapture, isForkMove, isPinSkewerDiscovered } from "./tactics";
+import { Chess, Color, KING, Move, PieceSymbol, Square, WHITE } from "chess.js";
+import { getAllowedDiscoveredAttacks, getAllowedForks, getEnPrisePieces, getTacticalMotifs, getWinningMajorCapture, PIECE_VALUES } from "./tactics";
+import type { DiscoveredAttack, HangingMajor, TacticalMotifs, Target } from "./tactics";
 import type { moveRating } from "./ratings";
 
 export type { moveRating };
@@ -61,15 +62,10 @@ const COMMENTS = {
         'This sacrifice is the first step of an unavoidable checkmate.',
         'A brilliant sacrifice that keeps the forced checkmate on track.',
     ],
-    bestFork: [
-        'The best move, and it creates a fork.',
-        'This is the most precise move and it forks two or more pieces.',
-        'The optimal move, winning material with a fork.',
-    ],
-    bestPin: [
-        'The best move, and it creates a pin, skewer or discovered attack.',
-        'This is the most precise move and it creates a pin, skewer or discovered attack.',
-        'The optimal move, with a pin, skewer or discovered attack attached.',
+    tactical: [
+        'The best move, and it creates a fork, pin or skewer.',
+        'This is the most precise move and it creates a fork, pin or skewer.',
+        'The optimal move, adding a fork, pin or skewer to the position.',
     ],
     great: [
         "You capitalized on your opponent's mistake effectively.",
@@ -151,6 +147,121 @@ const COMMENTS = {
         'You had no choice but to play this move.',
         'The situation left you with just one legal option, and this was it.',
     ]
+}
+
+const PIECE_NAMES: Record<PieceSymbol, string> = {
+    p: 'pawn',
+    n: 'knight',
+    b: 'bishop',
+    r: 'rook',
+    q: 'queen',
+    k: 'king',
+}
+
+function joinParts(parts: string[]) {
+    if (parts.length <= 1) return parts[0] ?? ''
+    return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+function describeTarget(target: Target) {
+    if (target.type === 'k') return `the king on ${target.square}`
+    return `the ${PIECE_NAMES[target.type]} on ${target.square}`
+}
+
+function strongestTarget(targets: Target[]) {
+    return [...targets].sort((a, b) => b.value - a.value)[0]
+}
+
+function strongestDiscovered(attacks: DiscoveredAttack[]) {
+    return [...attacks].sort((a, b) => PIECE_VALUES[b.targetType] - PIECE_VALUES[a.targetType])[0]
+}
+
+function describeDiscovered(attack: DiscoveredAttack) {
+    const target = attack.targetType === 'k'
+        ? `the king on ${attack.targetSquare}`
+        : `the ${PIECE_NAMES[attack.targetType]} on ${attack.targetSquare}`
+
+    return `your ${PIECE_NAMES[attack.sliderType]} on ${attack.sliderSquare} now hits ${target}`
+}
+
+function describeAllowedDiscovered(attack: DiscoveredAttack) {
+    const target = attack.targetType === 'k'
+        ? `your king on ${attack.targetSquare}`
+        : `your ${PIECE_NAMES[attack.targetType]} on ${attack.targetSquare}`
+
+    return `the ${PIECE_NAMES[attack.sliderType]} on ${attack.sliderSquare} hits ${target}`
+}
+
+function describeTactics(motifs: TacticalMotifs) {
+    if (motifs.forks.length >= 2) return `forks ${joinParts(motifs.forks.map(describeTarget))}`
+
+    const pin = motifs.pins[0]
+    if (pin) return `pins the ${PIECE_NAMES[pin.targetType]} on ${pin.target} to the king on ${pin.king}`
+
+    const skewer = motifs.skewers[0]
+    if (skewer) return `skewers the ${PIECE_NAMES[skewer.frontType]} on ${skewer.front} and the ${PIECE_NAMES[skewer.behindType]} on ${skewer.behind}`
+
+    return undefined
+}
+
+function describeExtra(motifs: TacticalMotifs) {
+    const discovered = strongestDiscovered(motifs.discovered)
+    if (discovered) return `It also uncovers a discovered attack: ${describeDiscovered(discovered)}.`
+
+    const threat = strongestTarget(motifs.threats)
+    if (threat) return `It also attacks the ${PIECE_NAMES[threat.type]} on ${threat.square}, which is not defended well.`
+
+    return undefined
+}
+
+function getTacticalComment(commentNumber: number, motifs: TacticalMotifs) {
+    const detail = describeTactics(motifs)
+    if (!detail) return COMMENTS.tactical[commentNumber]
+
+    return [
+        `The best move, and it ${detail}.`,
+        `This is the most precise move, and it ${detail}.`,
+        `The optimal move, and it ${detail}.`,
+    ][commentNumber]
+}
+
+function getBestComment(commentNumber: number, motifs: TacticalMotifs) {
+    const extra = describeExtra(motifs)
+    if (!extra) return COMMENTS.best[commentNumber]
+
+    return [
+        `The best move in this position. ${extra}`,
+        `This was the most precise move. ${extra}`,
+        `The optimal move for this position. ${extra}`,
+    ][commentNumber]
+}
+
+function getGreatComment(commentNumber: number, motifs: TacticalMotifs) {
+    const tactic = describeTactics(motifs)
+    const extra = tactic ? `It also ${tactic}.` : describeExtra(motifs)
+    if (!extra) return COMMENTS.great[commentNumber]
+
+    return [
+        `You punished your opponent's mistake. ${extra}`,
+        `This takes full advantage of the error. ${extra}`,
+        `A strong reply to the oversight. ${extra}`,
+    ][commentNumber]
+}
+
+function getCriticalComment(commentNumber: number, hangingMajor: HangingMajor | undefined, allowedFork: { move: Move, targets: Target[] } | undefined, allowedDiscovery: { move: Move, attack: DiscoveredAttack } | undefined) {
+    if (hangingMajor) {
+        return `This move leaves your ${PIECE_NAMES[hangingMajor.type]} on ${hangingMajor.square} hanging. Your opponent can take it for free.`
+    }
+
+    if (allowedFork) {
+        return `This move allows a fork. After ${allowedFork.move.san}, the ${PIECE_NAMES[allowedFork.move.piece]} on ${allowedFork.move.to} hits ${joinParts(allowedFork.targets.map(describeTarget))}.`
+    }
+
+    if (allowedDiscovery) {
+        return `This move opens a discovered attack. After ${allowedDiscovery.move.san}, ${describeAllowedDiscovered(allowedDiscovery.attack)}.`
+    }
+
+    return COMMENTS.critical[commentNumber]
 }
 
 async function setHashValue(stockfish: Worker, hash: number) {
@@ -297,6 +408,49 @@ async function getBestMove(program: Worker, depth: number, signal: AbortSignal):
     })
 }
 
+// Chess.com rates moves with expected points instead of raw pawns. This
+// logistic curve maps an evaluation to a win chance, where 0.5 is equal.
+function winChance(pawns: number) {
+    return 1 / (1 + Math.exp(-0.368 * pawns))
+}
+
+// Engine scores are from the side to move, so convert them to the mover's
+// point of view before comparing positions of opposite colours.
+function scoreForMover(score: string[], sideToMove: Color, mover: Color) {
+    if (!score || score[1] === undefined) return 0
+
+    if (score[0] === 'mate') {
+        const mateIn = Number(score[1])
+        if (!Number.isFinite(mateIn)) return 0
+
+        const value = mateIn > 0 ? 10 : -10
+        return sideToMove === mover ? value : -value
+    }
+
+    const pawns = Number(score[1]) / 100
+    if (!Number.isFinite(pawns)) return 0
+
+    return sideToMove === mover ? pawns : -pawns
+}
+
+function materialBalance(fen: string, color: Color) {
+    try {
+        const chess = new Chess(fen)
+        let balance = 0
+
+        for (const row of chess.board()) {
+            for (const piece of row) {
+                if (!piece || piece.type === 'k') continue
+                balance += piece.color === color ? PIECE_VALUES[piece.type] : -PIECE_VALUES[piece.type]
+            }
+        }
+
+        return balance
+    } catch {
+        return 0
+    }
+}
+
 function getMoveRating(staticEval: string[], previousStaticEvals: string[][], bestMoveSan: string, moveSan: string, fen: string, color: Color, sacrifice: boolean, previousSacrice: boolean, openings: openings, chessMove: Move): { comment: string, moveRating: moveRating } {
     if (previousStaticEvals[0] === undefined) previousStaticEvals[0] = []
     if (previousStaticEvals[1] === undefined) previousStaticEvals[1] = []
@@ -406,49 +560,69 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
         (getPreviousEvaluationDiff(0) <= getPreviousEvaluationDiff(1) + 0.5)
     )
 
-    // terminal brilliant - sacrifice starting a forced mate
-    if (sacrifice && previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && winning) return { moveRating: 'terminalBrilliant', comment: COMMENTS.terminalBrilliant[commentNumber] }
+    const sideAfter = invertColor(color)
+    const hasPreviousOpponentMove = previousStaticEvals[1]?.[0] !== 'mate' && previousStaticEvals[1]?.[1] !== undefined
+    const moverAfter = scoreForMover(staticEval, sideAfter, color)
+    const moverBefore = scoreForMover(previousStaticEvals[0], color, color)
+    const moverBeforeOpponentMove = hasPreviousOpponentMove ? scoreForMover(previousStaticEvals[1], sideAfter, color) : moverBefore
 
-    // terminal brilliant - sacrifice keeping the forced mate
-    if (sacrifice && previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color) && winning) return { moveRating: 'terminalBrilliant', comment: COMMENTS.terminalBrilliant[commentNumber] }
+    const epAfter = winChance(moverAfter)
+    const epBefore = winChance(moverBefore)
+    const epBeforeOpponentMove = winChance(moverBeforeOpponentMove)
+    const opponentLoss = epBefore - epBeforeOpponentMove
+    const swing = epAfter - epBeforeOpponentMove
 
-    // tactical brilliant - sacrifice with multiple future tactical replies
-    if (sacrifice && isNotMateRelated && standardRating === 'good' && countFutureTacticReplies(fen, moverColor) >= 2) return { moveRating: 'tacticalBrilliant', comment: COMMENTS.tacticalBrilliant[commentNumber] }
+    const isBest = bestMoveSan === moveSan
 
-    // genius - sacrifice that recovers from an opponent error
-    const previousBrilliant = getWasNotMateRelated(0) && previousSacrice && getPreviousStandardRating(0) === 'good'
-    if (
-        !previousBrilliant
-        &&
-        isNotMateRelated
-        &&
-        standardRating === 'good'
-        &&
+    // terminal brilliant - sacrifice starting or keeping a forced mate
+    if (sacrifice && winning && staticEval[0] === 'mate') {
+        const startsMate = previousStaticEvals[0][0] !== 'mate'
+        const keepsMate = previousStaticEvals[0][0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color)
+
+        if (startsMate || keepsMate) return { moveRating: 'terminalBrilliant', comment: COMMENTS.terminalBrilliant[commentNumber] }
+    }
+
+    // brilliant - a sound piece sacrifice that is the best or nearly the best
+    // move. Chess.com does not require future tactics: the sacrificer must not
+    // be worse after the move, and must not already be completely winning.
+    const nearBest = isBest || standardRating === 'good'
+    const soundSacrifice =
         sacrifice
-        &&
-        (
-            getPreviousEvaluationDiff(0) >= 0.8
-            ||
-            (
-                !(getPreviousEvaluationDiff(1) >= 0.8)
-                &&
-                (getPreviousEvaluationDiff(2) >= 0.8)
-            )
-        )
-    ) return { moveRating: 'genius', comment: COMMENTS.genius[commentNumber] }
+        && nearBest
+        && moverAfter >= -1
+        && materialBalance(chessMove.before, color) < 5
 
-    // great - gaining advantage
+    if (soundSacrifice) {
+        const motifs = getTacticalMotifs(chessMove)
+
+        if (motifs.forks.length >= 2) return { moveRating: 'tacticalBrilliant', comment: COMMENTS.tacticalBrilliant[commentNumber] }
+
+        const extra = describeExtra(motifs)
+        if (extra) return { moveRating: 'genius', comment: `You found a sound sacrifice. ${extra}` }
+
+        return { moveRating: 'genius', comment: COMMENTS.genius[commentNumber] }
+    }
+
+    // great - the move punished the opponent's mistake and changed the course
+    // of the game, for example losing to equal or equal to winning.
+    const previousMoveWasError = opponentLoss >= 0.1
+    const courseChanged = swing >= 0.15
+    const notAlreadyDecided = epBeforeOpponentMove < 0.8
+    const reachedAtLeastEqual = epAfter >= 0.45
+
     if (
-        !previousMiss
-        &&
-        getWasNotMateRelated(0)
+        nearBest
         &&
         isNotMateRelated
         &&
-        standardRating === 'good'
+        previousMoveWasError
         &&
-        (previousMistake || getPreviousStandardRating(0) === 'blunder')
-    ) return { moveRating: 'great', comment: COMMENTS.great[commentNumber] }
+        courseChanged
+        &&
+        notAlreadyDecided
+        &&
+        reachedAtLeastEqual
+    ) return { moveRating: 'great', comment: getGreatComment(commentNumber, getTacticalMotifs(chessMove)) }
 
     // critical - allows a forced mate, but not the move that delivers mate
     const previousMoverEvaluation = getPreviousStaticEvalAmount(0)
@@ -457,23 +631,31 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     if (previousStaticEvals[0][0] !== 'mate' && staticEval[0] === 'mate' && Boolean(staticEval[1]) && !winning && notAlreadyLost) return { moveRating: 'critical', comment: COMMENTS.critical[commentNumber] }
     if (previousStaticEvals[0][0] === 'mate' && staticEval[0] === 'mate' && !winning && previousWinig) return { moveRating: 'critical', comment: COMMENTS.critical[commentNumber] }
 
-    // critical - hangs a major piece or allows multiple forks
+    // critical - hangs a major piece, allows a fork, or opens a discovered
+    // attack on a king, queen or rook
     if (isNotMateRelated && notAlreadyLost && evaluationDiff >= 2) {
         const hangingMajor = getWinningMajorCapture(fen, moverColor)
-        const allowedForks = countAllowedForks(fen, color)
+        const allowedForks = getAllowedForks(fen)
+        const allowedFork = allowedForks.find(fork => fork.targets.some(target => target.type === KING || target.value >= 5))
+            ?? (allowedForks.length >= 2 ? allowedForks[0] : undefined)
+        const allowedDiscovery = hangingMajor || allowedFork ? undefined : getAllowedDiscoveredAttacks(fen)[0]
 
-        if (hangingMajor || allowedForks >= 2) return { moveRating: 'critical', comment: COMMENTS.critical[commentNumber] }
+        if (hangingMajor || allowedFork || allowedDiscovery) {
+            return { moveRating: 'critical', comment: getCriticalComment(commentNumber, hangingMajor, allowedFork, allowedDiscovery) }
+        }
     }
 
     // best
-    const isBest = bestMoveSan === moveSan
     if (isBest && staticEval[0] === 'mate' && !staticEval[1]) return { moveRating: 'best', comment: COMMENTS.mate[commentNumber] }
 
     if (isBest) {
-        if (isForkMove(chessMove)) return { moveRating: 'bestFork', comment: COMMENTS.bestFork[commentNumber] }
-        if (isPinSkewerDiscovered(chessMove)) return { moveRating: 'bestPin', comment: COMMENTS.bestPin[commentNumber] }
+        const motifs = getTacticalMotifs(chessMove)
 
-        return { moveRating: 'best', comment: COMMENTS.best[commentNumber] }
+        if (motifs.forks.length >= 2 || motifs.pins.length || motifs.skewers.length) {
+            return { moveRating: 'tactical', comment: getTacticalComment(commentNumber, motifs) }
+        }
+
+        return { moveRating: 'best', comment: getBestComment(commentNumber, motifs) }
     }
 
     // good - mate
@@ -530,103 +712,16 @@ async function analyze(program: Worker, fen: string, depth: number, signal: Abor
     }
 }
 
-function getAttackersDefenders(chess: Chess, color: Color, to: Square) {
-    const attackers = chess.attackers(to, invertColor(color))
-    const legalAttackers = attackers.filter(attacker => chess.moves({ verbose: true }).findIndex(move => move.from === attacker && move.to === to) !== -1)
-    const legalAttackersPieces = legalAttackers.map(attacker => chess.get(attacker))
-
-    let defenders, legalDefenders, legalDefendersPieces
-    if (attackers.length === 1) {
-        const testChess = new Chess(chess.fen())
-        try {
-            testChess.move({ from: attackers[0], to })
-        } catch { }
-
-        defenders = testChess.attackers(to, color)
-        legalDefenders = defenders.filter(defender => {
-            if (testChess.moves({ verbose: true }).findIndex(move => move.from === defender && move.to === to) === -1) {
-                return false
-            }
-            return true
-        })
-        legalDefendersPieces = legalDefenders.map(defender => chess.get(defender))
-    } else {
-        defenders = chess.attackers(to, color)
-        legalDefenders = defenders.filter(defender => {
-            for (const attacker of legalAttackers) {
-                const testChess = new Chess(chess.fen())
-                try {
-                    testChess.move({ from: attacker, to: to })
-                } catch { }
-    
-                if (testChess.moves({ verbose: true }).findIndex(move => move.from === defender && move.to === to) === -1) {
-                    return false
-                }
-            }
-            return true
-        })
-        legalDefendersPieces = legalDefenders.map(defender => chess.get(defender))
-    }
-
-    return { attackers: { squares: legalAttackers, pieces: legalAttackersPieces, length: legalAttackers.length }, defenders: { squares: legalDefenders, pieces: legalDefendersPieces, length: legalDefenders.length } }
-}
-
-function couldBeSaved(chess: Chess, square: Square, color: Color) {
-    if (!chess.attackers(square, color).length) {
-        for (const move of chess.moves({ verbose: true })) {
-            if (move.from !== square) return true
-        }
-    } else {
-        for (const move of chess.moves({ verbose: true, square: square })) {
-            const testChess = new Chess(move.after)
-            if (!testChess.attackers(move.to, color).length) return true
-        }
-    }
-
-    return false
-}
-
 export function isSacrifice(move: Move) {
-    const chess = new Chess(move.after)
-    const chessBefore = new Chess(move.before)
+    const looseAfter = getEnPrisePieces(new Chess(move.after), move.color)
+    if (!looseAfter.length) return false
 
-    const sacrifying: {
-        square: Square,
-        type: PieceSymbol,
-        color: Color,
-    }[] = []
+    const looseBefore = getEnPrisePieces(new Chess(move.before), move.color)
+    const capturedValue = move.captured ? PIECE_VALUES[move.captured] : 0
 
-    const board = chess.board()
-    for (const row of board) {
-        for (const square of row) {
-            if (!square || square.type === PAWN) continue
-            if (square.color !== move.color) continue
-
-            const { attackers, defenders } = getAttackersDefenders(chess, move.color, square.square)
-
-            if (!defenders.length && attackers.length && (!move.captured || move.captured === PAWN)) {
-                sacrifying.push(square)
-                continue
-            }
-            if ((square.type === KNIGHT || square.type === BISHOP) && !move.captured && attackers.pieces.findIndex(piece => piece?.type === PAWN) !== -1) {
-                sacrifying.push(square)
-                continue
-            }
-            if (square.type === ROOK && attackers.length && (move.captured !== ROOK && move.captured !== QUEEN) && !(attackers.length === 1 && (attackers.pieces[0]?.type === QUEEN || attackers.pieces[0]?.type === ROOK) && defenders.length) && !(defenders.length && (move.captured === KNIGHT || move.captured === BISHOP))) {
-                sacrifying.push(square)
-                continue
-            }
-            if (square.type === QUEEN && attackers.length && move.captured !== QUEEN && !(attackers.length === 1 && attackers.pieces[0]?.type === QUEEN && defenders.length) && !(attackers.length === 1 && attackers.pieces[0]?.type === ROOK && move.captured === ROOK && defenders.length)) {
-                sacrifying.push(square)
-                continue
-            }
-        }
-    }
-
-    for (const square of sacrifying) {
-        const beforeSquare = chessBefore.get(square.square)?.color === chess.get(square.square)?.color && chessBefore.get(square.square)?.type === chess.get(square.square)?.type ? square.square : move.from
-
-        if (couldBeSaved(chessBefore, beforeSquare, invertColor(move.color))) return true
+    for (const piece of looseAfter) {
+        const wasAlreadyLoose = looseBefore.some(before => before.square === piece.square && before.value >= piece.value)
+        if (!wasAlreadyLoose && piece.value > capturedValue) return true
     }
 
     return false

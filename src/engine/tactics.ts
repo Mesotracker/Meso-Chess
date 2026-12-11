@@ -1,6 +1,6 @@
-import { BISHOP, Chess, Color, KING, Move, PieceSymbol, QUEEN, ROOK, Square } from "chess.js"
+import { BISHOP, Chess, Color, KING, Move, PAWN, PieceSymbol, QUEEN, ROOK, Square } from "chess.js"
 
-const PIECE_VALUES: Record<PieceSymbol, number> = {
+export const PIECE_VALUES: Record<PieceSymbol, number> = {
     p: 1,
     n: 3,
     b: 3,
@@ -11,8 +11,15 @@ const PIECE_VALUES: Record<PieceSymbol, number> = {
 
 const FILES = "abcdefgh"
 
-interface Target {
+export interface Target {
     square: Square,
+    type: PieceSymbol,
+    value: number,
+}
+
+export interface EnPrisePiece {
+    square: Square,
+    type: PieceSymbol,
     value: number,
 }
 
@@ -81,6 +88,46 @@ function getPiecesOnRay(chess: Chess, from: Square, direction: [number, number])
     return pieces
 }
 
+function findKing(chess: Chess, color: Color) {
+    for (const row of chess.board()) {
+        for (const piece of row) {
+            if (piece && piece.type === KING && piece.color === color) return piece.square
+        }
+    }
+
+    return undefined
+}
+
+/**
+ * Own pieces the opponent can win material from. A capture wins material when
+ * the piece is undefended or the cheapest attacker is worth less than it. This
+ * is a fast static exchange approximation, so pinned attackers may count.
+ */
+export function getEnPrisePieces(chess: Chess, color: Color): EnPrisePiece[] {
+    const enemyColor = opposite(color)
+    const pieces: EnPrisePiece[] = []
+
+    for (const row of chess.board()) {
+        for (const piece of row) {
+            if (!piece || piece.color !== color) continue
+            if (piece.type === PAWN || piece.type === KING) continue
+
+            const attackers = chess.attackers(piece.square, enemyColor)
+            if (!attackers.length) continue
+
+            const defenders = chess.attackers(piece.square, color)
+            const value = PIECE_VALUES[piece.type]
+            const cheapestAttacker = Math.min(...attackers.map(attacker => valueOf(chess, attacker)))
+
+            if (defenders.length && cheapestAttacker >= value) continue
+
+            pieces.push({ square: piece.square, type: piece.type, value })
+        }
+    }
+
+    return pieces
+}
+
 /**
  * Pieces the piece on `from` can win material from. The enemy king counts as a
  * target because a fork that gives check while attacking another piece wins it.
@@ -92,16 +139,18 @@ export function getForkTargets(chess: Chess, from: Square, color: Color): Target
     const enemyColor = opposite(color)
     const targets: Target[] = []
 
+    const kingSquare = findKing(chess, enemyColor)
+
+    if (kingSquare && chess.attackers(kingSquare, color).includes(from)) {
+        targets.push({ square: kingSquare, type: KING, value: PIECE_VALUES.k })
+    }
+
     for (const row of chess.board()) {
         for (const target of row) {
             if (!target || target.color !== enemyColor) continue
+            if (target.type === KING) continue
 
             if (!chess.attackers(target.square, color).includes(from)) continue
-
-            if (target.type === KING) {
-                targets.push({ square: target.square, value: PIECE_VALUES.k })
-                continue
-            }
 
             const value = PIECE_VALUES[target.type]
             if (value < 3) continue
@@ -113,7 +162,7 @@ export function getForkTargets(chess: Chess, from: Square, color: Color): Target
                 : Infinity
 
             if (!defenders.length || cheapestAttacker < value) {
-                targets.push({ square: target.square, value })
+                targets.push({ square: target.square, type: target.type, value })
             }
         }
     }
@@ -121,21 +170,15 @@ export function getForkTargets(chess: Chess, from: Square, color: Color): Target
     return targets
 }
 
-export function getForkMoves(fen: string, color: Color) {
+export function getForkMoves(fen: string) {
     const chess = new Chess(fen)
     const forks: { move: Move, targets: Target[] }[] = []
 
+    // chess.js already stores the position after each legal move, so there is
+    // no need to clone the board and apply every move again. The moved piece
+    // always belongs to the side to move, so use its colour here.
     for (const move of chess.moves({ verbose: true })) {
-        const test = new Chess(fen)
-
-        try {
-            const applied = test.move({ from: move.from, to: move.to, promotion: move.promotion })
-            if (!applied) continue
-        } catch {
-            continue
-        }
-
-        const targets = getForkTargets(test, move.to, color)
+        const targets = getForkTargets(new Chess(move.after), move.to, move.color)
         if (targets.length >= 2) forks.push({ move, targets })
     }
 
@@ -146,71 +189,116 @@ export function isForkMove(move: Move) {
     return getForkTargets(new Chess(move.after), move.to, move.color).length >= 2
 }
 
-export interface PinSkewerDiscovered {
-    pin: boolean,
-    skewer: boolean,
-    discovered: boolean,
+export interface DiscoveredAttack {
+    sliderSquare: Square,
+    sliderType: PieceSymbol,
+    targetSquare: Square,
+    targetType: PieceSymbol,
 }
 
-export function getPinSkewerDiscovered(move: Move): PinSkewerDiscovered {
-    const chess = new Chess(move.after)
-    const result: PinSkewerDiscovered = { pin: false, skewer: false, discovered: false }
+export interface Pin {
+    target: Square,
+    targetType: PieceSymbol,
+    king: Square,
+}
 
-    const enemyColor = opposite(move.color)
+export interface Skewer {
+    front: Square,
+    frontType: PieceSymbol,
+    behind: Square,
+    behindType: PieceSymbol,
+}
 
-    for (const row of chess.board()) {
-        for (const square of row) {
-            if (!square || square.color !== move.color || square.square !== move.to) continue
+export interface TacticalMotifs {
+    forks: Target[],
+    pins: Pin[],
+    skewers: Skewer[],
+    discovered: DiscoveredAttack[],
+    threats: Target[],
+}
 
-            const directions = getSliderDirections(square.type)
+/**
+ * Friendly sliders that now look through `through` at an enemy piece. The moved
+ * piece used to stand on `through`, so it was blocking that line before.
+ */
+function findDiscoveredAttacks(chess: Chess, color: Color, through: Square, exclude: Square) {
+    const enemyColor = opposite(color)
+    const attacks: DiscoveredAttack[] = []
 
-            for (const direction of directions) {
-                const pieces = getPiecesOnRay(chess, square.square, direction)
-                if (pieces.length < 2) continue
-
-                const [first, second] = pieces
-
-                if (first.color === enemyColor && second.color === enemyColor) {
-                    if (first.type !== KING && second.type === KING) {
-                        result.pin = true
-                    } else if (PIECE_VALUES[first.type] > PIECE_VALUES[second.type] && PIECE_VALUES[first.type] >= 5) {
-                        result.skewer = true
-                    }
-                }
-            }
-        }
-    }
-
-    // Discovered attack: an unmoved friendly slider now attacks a valuable enemy
-    // piece along a line that the moved piece used to block.
     for (const row of chess.board()) {
         for (const slider of row) {
-            if (!slider || slider.color !== move.color || slider.square === move.to) continue
-            if (getSliderDirections(slider.type).length === 0) continue
+            if (!slider || slider.color !== color || slider.square === exclude) continue
 
-            for (const targetRow of chess.board()) {
-                for (const target of targetRow) {
-                    if (!target || target.color !== enemyColor) continue
-                    if (target.type !== KING && PIECE_VALUES[target.type] < 3) continue
+            for (const direction of getSliderDirections(slider.type)) {
+                const pieces = getPiecesOnRay(chess, slider.square, direction)
+                const target = pieces[0]
 
-                    const attackers = chess.attackers(target.square, move.color)
-                    if (!attackers.includes(slider.square)) continue
+                if (!target || target.color !== enemyColor) continue
+                if (target.type !== KING && PIECE_VALUES[target.type] < 3) continue
 
-                    const ray = getRaySquares(slider.square, target.square)
-                    if (ray?.includes(move.from)) {
-                        result.discovered = true
-                    }
-                }
+                const ray = getRaySquares(slider.square, target.square)
+                if (!ray?.includes(through)) continue
+
+                attacks.push({
+                    sliderSquare: slider.square,
+                    sliderType: slider.type,
+                    targetSquare: target.square,
+                    targetType: target.type,
+                })
             }
         }
     }
 
-    return result
+    return attacks
 }
 
-export function isPinSkewerDiscovered(move: Move) {
-    const result = getPinSkewerDiscovered(move)
-    return result.pin || result.skewer || result.discovered
+export function getDiscoveredAttacks(move: Move) {
+    return findDiscoveredAttacks(new Chess(move.after), move.color, move.from, move.to)
+}
+
+/**
+ * Reads the board once for a played move and returns every tactical idea it
+ * creates: forks, pins, skewers, discovered attacks and new threats.
+ */
+export function getTacticalMotifs(move: Move): TacticalMotifs {
+    const after = new Chess(move.after)
+    const enemyColor = opposite(move.color)
+    const motifs: TacticalMotifs = {
+        forks: getForkTargets(after, move.to, move.color),
+        pins: [],
+        skewers: [],
+        discovered: getDiscoveredAttacks(move),
+        threats: [],
+    }
+
+    const piece = after.get(move.to)
+
+    if (piece) {
+        for (const direction of getSliderDirections(piece.type)) {
+            const pieces = getPiecesOnRay(after, move.to, direction)
+            if (pieces.length < 2) continue
+
+            const [first, second] = pieces
+
+            if (first.color !== enemyColor || second.color !== enemyColor) continue
+
+            if (first.type !== KING && second.type === KING) {
+                motifs.pins.push({ target: first.square, targetType: first.type, king: second.square })
+            } else if (PIECE_VALUES[first.type] > PIECE_VALUES[second.type] && PIECE_VALUES[first.type] >= 5) {
+                motifs.skewers.push({ front: first.square, frontType: first.type, behind: second.square, behindType: second.type })
+            }
+        }
+    }
+
+    // A threat is only news when the piece did not already attack that square
+    // before the move. The king is left out because that is a check.
+    if (motifs.forks.length) {
+        const before = new Chess(move.before)
+        const alreadyAttacked = new Set(getForkTargets(before, move.from, move.color).map(target => target.square))
+        motifs.threats = motifs.forks.filter(target => target.type !== KING && !alreadyAttacked.has(target.square))
+    }
+
+    return motifs
 }
 
 export interface HangingMajor {
@@ -226,6 +314,7 @@ export interface HangingMajor {
 export function getWinningMajorCapture(afterFen: string, moverColor: Color): HangingMajor | undefined {
     const chess = new Chess(afterFen)
     const enemyColor = opposite(moverColor)
+    const legalMoves = chess.moves({ verbose: true })
 
     let best: HangingMajor | undefined
 
@@ -238,7 +327,7 @@ export function getWinningMajorCapture(afterFen: string, moverColor: Color): Han
             if (!attackers.length) continue
 
             const legalAttackers = attackers.filter(attacker => {
-                return chess.moves({ verbose: true, square: attacker }).some(move => move.to === piece.square)
+                return legalMoves.some(move => move.from === attacker && move.to === piece.square)
             })
 
             if (!legalAttackers.length) continue
@@ -258,34 +347,26 @@ export function getWinningMajorCapture(afterFen: string, moverColor: Color): Han
     return best
 }
 
-export function countAllowedForks(afterFen: string, opponentColor: Color) {
-    return getForkMoves(afterFen, opponentColor).length
+export function getAllowedForks(fen: string) {
+    return getForkMoves(fen)
 }
 
 /**
- * Counts how many different opponent replies still leave the sacrificing side
- * with a fork. Two or more replies count as "multiple future forks".
+ * Discovered attacks the side to move can play against a king, queen or rook.
  */
-export function countFutureTacticReplies(afterFen: string, moverColor: Color) {
-    const chess = new Chess(afterFen)
-    let replies = 0
-    let tacticalReplies = 0
+export function getAllowedDiscoveredAttacks(fen: string) {
+    const chess = new Chess(fen)
+    const found: { move: Move, attack: DiscoveredAttack }[] = []
 
-    for (const reply of chess.moves({ verbose: true })) {
-        if (replies >= 24) break
-        replies++
+    for (const move of chess.moves({ verbose: true })) {
+        const attacks = getDiscoveredAttacks(move)
+            .filter(attack => attack.targetType === KING || PIECE_VALUES[attack.targetType] >= 5)
 
-        const test = new Chess(afterFen)
+        if (!attacks.length) continue
 
-        try {
-            const applied = test.move({ from: reply.from, to: reply.to, promotion: reply.promotion })
-            if (!applied) continue
-        } catch {
-            continue
-        }
-
-        if (getForkMoves(test.fen(), moverColor).length) tacticalReplies++
+        const attack = attacks.sort((a, b) => PIECE_VALUES[b.targetType] - PIECE_VALUES[a.targetType])[0]
+        found.push({ move, attack })
     }
 
-    return tacticalReplies
+    return found
 }

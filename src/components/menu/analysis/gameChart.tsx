@@ -13,7 +13,7 @@ function isImportantMove(moveNumber: number, rating: moveRating | undefined, pre
     if (moveNumber === lastBookMove) return importantCssVar('book')
     if (rating === 'best' && prevRating === 'basic') return importantCssVar('best')
 
-    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'bestFork', 'bestPin']
+    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
     if (importantRatings.includes(rating)) return importantCssVar(rating)
 
     return

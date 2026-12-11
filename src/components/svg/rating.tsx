@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { moveRating } from "@/engine/stockfish";
 import { Dataset, getPropsDataset } from "./piece";
 
@@ -941,7 +942,20 @@ function Critical({ size }: { size: number }) {
     )
 }
 
-export default function RatingSVG({ rating, size, dataset, draggable, className, style, title }: { rating: moveRating, size: number, dataset?: Dataset, draggable?: boolean, className?: string, style?: React.CSSProperties, title?: string }) {
+function Tactical({ size }: { size: number }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+            <circle style={{ fill: "#b9e07a" }} cx={60} cy={60} r={60} />
+            <g fill="none" stroke="#243016" strokeWidth={10} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M 44 34 V 66 C 44 78 51 85 60 85 C 69 85 76 78 76 66 V 34" />
+                <path d="M 60 85 V 96" />
+            </g>
+            <path d="M 54 93 L 60 108 L 66 93 Z" fill="#243016" />
+        </svg>
+    )
+}
+
+function RatingSVG({ rating, size, dataset, draggable, className, style, title }: { rating: moveRating, size: number, dataset?: Dataset, draggable?: boolean, className?: string, style?: React.CSSProperties, title?: string }) {
     const propsDataset = getPropsDataset(dataset ?? {})
     const ratingProps = {size}
 
@@ -963,9 +977,8 @@ export default function RatingSVG({ rating, size, dataset, draggable, className,
                         return <Excellent {...ratingProps} />
                     case 'best':
                         return <Best {...ratingProps} />
-                    case 'bestFork':
-                    case 'bestPin':
-                        return <Best fill="#ff8fb1" {...ratingProps} />
+                    case 'tactical':
+                        return <Tactical {...ratingProps} />
                     case 'great':
                         return <Great {...ratingProps} />
                     case 'genius':
@@ -981,3 +994,5 @@ export default function RatingSVG({ rating, size, dataset, draggable, className,
         </div>
     )
 }
+
+export default memo(RatingSVG)

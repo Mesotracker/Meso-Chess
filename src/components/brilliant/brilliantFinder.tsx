@@ -11,6 +11,7 @@ import type { ReportGamePreview } from "@/engine/playerReport"
 import { BRILLIANT_FINDER_DEPTH, runBrilliantScan } from "@/engine/brilliantFinder"
 import type { BrilliantEvent } from "@/engine/brilliantFinder"
 import { prepareStockfish } from "@/engine/stockfish"
+import { getRatingLabel } from "@/engine/ratings"
 import { getAproxMemory } from "@/engine/wasmChecks"
 import RatingSVG from "@/components/svg/rating"
 import { capitalize, formatReportDate } from "@/components/report/format"
@@ -64,6 +65,12 @@ function EventCard(props: { event: BrilliantEvent }) {
                     <span className="text-xs text-foregroundGrey">{event.color === "w" ? "White" : "Black"}</span>
                     {event.evalPawns !== null ? <span className="text-xs font-bold text-foregroundGrey" title="Evaluation from the mover's point of view">{formatPawns(event.evalPawns)}</span> : ""}
                 </div>
+                {isMissed(event) && event.bestSan ? (
+                    <p className="text-xs font-bold text-foreground">
+                        Missed move: {event.bestSan}
+                        <span className="font-normal text-foregroundGrey"> · your move {event.san} was {event.playedRating ? getRatingLabel(event.playedRating) : "average"}</span>
+                    </p>
+                ) : ""}
                 <p className="text-xs text-foregroundGrey leading-snug">{event.comment}</p>
             </div>
         </div>
@@ -175,7 +182,8 @@ export default function BrilliantFinder() {
             worker = createReportEngine()
             workerRef.current = worker
 
-            const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
+            const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+            const hash = Math.min(isMobile ? 32 : 64, Math.max(16, Math.floor(getAproxMemory() / 16)))
             await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
 
             if (controller.signal.aborted) throw new ReportError("Scan cancelled.")
@@ -429,7 +437,7 @@ export default function BrilliantFinder() {
             <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-1">
                 <h2 className="font-extrabold text-foreground">How to read this</h2>
                 <p className="text-xs text-foregroundGrey leading-relaxed">
-                    A &ldquo;great&rdquo; move punishes an opponent error, while a brilliant is a sound sacrifice or a forced-mate finish. A missed chance is a position where the engine&apos;s top move was a sacrifice (missed brilliant) or punished an error (missed great) and the move actually played gave up the advantage. Low depth keeps the scan fast, so treat the list as a highlight reel, not a full review.
+                    A &ldquo;great&rdquo; move punishes an opponent error, while a brilliant is a sound sacrifice or a forced-mate finish. A missed chance appears only when the move actually played was rated Basic or worse and the engine&apos;s top move was a sound sacrifice (missed brilliant) or punished an error (missed great). If a move was rated Best or Good, it is never called missed. Low depth keeps the scan fast, so treat the list as a highlight reel, not a full review.
                 </p>
             </div>
         </div>

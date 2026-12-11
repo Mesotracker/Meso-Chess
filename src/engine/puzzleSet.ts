@@ -2,6 +2,7 @@ import { Chess } from "chess.js"
 import type { Color } from "chess.js"
 import { getRatingLabel } from "./ratings"
 import { isSacrifice, parsePGN } from "./stockfish"
+import { PIECE_VALUES } from "./tactics"
 import type { move as EngineMove, openings } from "./stockfish"
 import type { moveRating } from "./ratings"
 import type { ReportGamePreview } from "./playerReport"
@@ -73,6 +74,40 @@ function moverEval(entry: EngineMove, mover: Color) {
     if (entry.whiteEval === undefined || entry.whiteEval === null) return null
 
     return mover === "w" ? entry.whiteEval : -entry.whiteEval
+}
+
+function materialBalance(fen: string, color: Color) {
+    try {
+        const chess = new Chess(fen)
+        let balance = 0
+
+        for (const row of chess.board()) {
+            for (const piece of row) {
+                if (!piece || piece.type === "k") continue
+                balance += piece.color === color ? PIECE_VALUES[piece.type] : -PIECE_VALUES[piece.type]
+            }
+        }
+
+        return balance
+    } catch {
+        return 0
+    }
+}
+
+// Compare the engine's best move with the move that was played by squares.
+// SAN strings can differ in small ways, but squares never lie.
+function sameMove(before: EngineMove, played: EngineMove) {
+    const best = before.bestMove
+    const move = played.movement
+
+    if (best?.length === 2 && move?.length === 2) {
+        return best[0].col === move[0].col
+            && best[0].row === move[0].row
+            && best[1].col === move[1].col
+            && best[1].row === move[1].row
+    }
+
+    return Boolean(before.bestMoveSan && before.bestMoveSan === played.san)
 }
 
 function topMoveIsSacrifice(entry: EngineMove) {
@@ -166,28 +201,40 @@ export async function analyzeGamePuzzles(
             kind = "great"
             rating = "great"
             comment = played.comment || `You found the great move ${playedSan}.`
-        } else if (bestSan && bestSan !== playedSan) {
+        } else if (bestSan && !sameMove(before, played)) {
             const beforePawns = moverEval(before, mover)
             const afterPawns = moverEval(played, mover)
             const loss = beforePawns !== null && afterPawns !== null ? beforePawns - afterPawns : 0
-            const alreadyLost = beforePawns !== null && beforePawns <= -3
+            const alreadyLost = beforePawns !== null && beforePawns <= -2
+            const playedRating = played.moveRating
+            const playedWasWasted = playedRating !== undefined && WASTED_RATINGS.includes(playedRating)
+            const sacrificeWasSound = beforePawns !== null && beforePawns >= -0.5
+            const notAlreadyWinning = materialBalance(before.fen, mover) < 5
 
-            if (!alreadyLost && loss >= MISSED_BRILLIANT_LOSS && topMoveIsSacrifice(before)) {
+            if (
+                playedWasWasted
+                && sacrificeWasSound
+                && notAlreadyWinning
+                && !alreadyLost
+                && loss >= MISSED_BRILLIANT_LOSS
+                && topMoveIsSacrifice(before)
+            ) {
                 kind = "missedBrilliant"
                 solutionSan = bestSan
                 rating = "genius"
-                comment = `The engine wanted the sacrifice ${bestSan}. ${playedSan} gave up ${loss.toFixed(1)} pawns.`
+                comment = `The engine wanted the sacrifice ${bestSan}. ${playedSan} was rated ${playedRating ? getRatingLabel(playedRating).toLowerCase() : "average"} and gave up ${loss.toFixed(1)} pawns.`
             } else if (
                 before.moveRating
                 && ERROR_RATINGS.includes(before.moveRating)
-                && played.moveRating
-                && WASTED_RATINGS.includes(played.moveRating)
+                && playedWasWasted
+                && !alreadyLost
                 && loss >= MISSED_GREAT_LOSS
+                && !topMoveIsSacrifice(before)
             ) {
                 kind = "missedGreat"
                 solutionSan = bestSan
                 rating = "great"
-                comment = `A ${getRatingLabel(before.moveRating).toLowerCase()} went unpunished. ${bestSan} was the move; ${playedSan} lost ${loss.toFixed(1)} pawns.`
+                comment = `A ${getRatingLabel(before.moveRating).toLowerCase()} went unpunished. ${bestSan} was the move; ${playedSan} was rated ${playedRating ? getRatingLabel(playedRating).toLowerCase() : "average"} and lost ${loss.toFixed(1)} pawns.`
             }
         }
 

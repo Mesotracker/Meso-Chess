@@ -64,8 +64,7 @@ export default {
         highlightCritical: "var(--highlightCritical)",
         highlightTacticalBrilliant: "var(--highlightTacticalBrilliant)",
         highlightTerminalBrilliant: "var(--highlightTerminalBrilliant)",
-        highlightBestFork: "var(--highlightBestFork)",
-        highlightBestPin: "var(--highlightBestPin)",
+        highlightTactical: "var(--highlightTactical)",
 
         normalArrow: "var(--normalArrow)",
         bestArrow: "var(--bestArrow)",

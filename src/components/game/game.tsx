@@ -182,8 +182,11 @@ export default function Game() {
 
         const stockfish = engineWorkerRef.current
 
-        const threads = navigator.hardwareConcurrency ?? 1
-        const hash = Math.min(256, Math.floor(getAproxMemory() / 8))
+        // Many small threads make phones hot and can slow the search down.
+        // Two threads keep mobile smooth while a desktop can use more.
+        const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+        const threads = Math.max(1, Math.min(navigator.hardwareConcurrency ?? 1, isMobile ? 2 : 4))
+        const hash = Math.min(isMobile ? 64 : 256, Math.floor(getAproxMemory() / 8))
 
         const errorTimeout = setTimeout(() => pushPageError(setErrors, 'The browser is having some troubles loading Stockfish', "If the app doesn't work properly try restarting the browser."), 15000);
         (async () => {

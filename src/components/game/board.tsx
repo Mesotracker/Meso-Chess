@@ -1,5 +1,5 @@
 import { deformatSquare, formatSquare, moveRating, position, result, square } from "@/engine/stockfish";
-import { RefObject, useContext, useEffect, useRef, useState } from "react";
+import { RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BISHOP, BLACK, Chess, Color, KING, KNIGHT, PAWN, PieceSymbol, QUEEN, ROOK, Square, WHITE } from "chess.js";
 import { Howl } from "howler";
 import { ConfigContext } from "@/context/config";
@@ -33,8 +33,7 @@ const HIGHLIGHT_COLORS = {
     book: "var(--highlightBook)",
     good: "var(--highlightGood)",
     best: "var(--highlightBest)",
-    bestFork: "var(--highlightBestFork)",
-    bestPin: "var(--highlightBestPin)",
+    tactical: "var(--highlightTactical)",
     great: "var(--highlightGreat)",
     genius: "var(--highlightBrilliant)",
     tacticalBrilliant: "var(--highlightTacticalBrilliant)",
@@ -440,9 +439,12 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
     const leftSize = guideSize / 4.5
     const rightSize = guideSize / 2.5
 
-    const chess = new Chess(fen || undefined)
-    const board = chess.board()
-    if (!white) flipBoard(board)
+    const chess = useMemo(() => new Chess(fen || undefined), [fen])
+    const board = useMemo(() => {
+        const next = chess.board()
+        if (!white) flipBoard(next)
+        return next
+    }, [chess, white])
 
     const whiteMoving = !(chess.turn() === 'w')
 

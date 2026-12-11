@@ -1,6 +1,6 @@
-export type moveRating = "forced" | "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "bestFork" | "bestPin" | "great" | "genius" | "tacticalBrilliant" | "terminalBrilliant"
+export type moveRating = "forced" | "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "tactical" | "great" | "genius" | "tacticalBrilliant" | "terminalBrilliant"
 
-export type ratingGroup = "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "great" | "brilliant" | "forced"
+export type ratingGroup = "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "tactical" | "great" | "brilliant" | "forced"
 
 export interface RatingMeta {
     label: string,
@@ -18,8 +18,7 @@ export const RATING_ORDER: moveRating[] = [
     "book",
     "good",
     "best",
-    "bestFork",
-    "bestPin",
+    "tactical",
     "great",
     "genius",
     "tacticalBrilliant",
@@ -35,8 +34,7 @@ export const RATING_META: Record<moveRating, RatingMeta> = {
     book: { label: "Book", group: "book", cssVar: "--highlightBook", textClass: "text-highlightBook", icon: "book" },
     good: { label: "Good", group: "good", cssVar: "--highlightGood", textClass: "text-highlightGood", icon: "good" },
     best: { label: "Best", group: "best", cssVar: "--highlightBest", textClass: "text-highlightBest", icon: "best" },
-    bestFork: { label: "Forking Best", group: "best", cssVar: "--highlightBestFork", textClass: "text-highlightBestFork", icon: "bestFork" },
-    bestPin: { label: "Pinning Best", group: "best", cssVar: "--highlightBestPin", textClass: "text-highlightBestPin", icon: "bestPin" },
+    tactical: { label: "Tactical", group: "tactical", cssVar: "--highlightTactical", textClass: "text-highlightTactical", icon: "tactical" },
     great: { label: "Great", group: "great", cssVar: "--highlightGreat", textClass: "text-highlightGreat", icon: "great" },
     genius: { label: "Genius", group: "brilliant", cssVar: "--highlightGenius", textClass: "text-highlightGenius", icon: "genius" },
     tacticalBrilliant: { label: "Tactical Brilliant", group: "brilliant", cssVar: "--highlightTacticalBrilliant", textClass: "text-highlightTacticalBrilliant", icon: "tacticalBrilliant" },
@@ -61,9 +59,8 @@ export const SUMMARY_ROWS: SummaryRow[] = [
     { id: "basic", label: "Basic", members: ["basic"], icon: "basic", textClass: RATING_META.basic.textClass, alwaysVisible: true },
     { id: "book", label: "Book", members: ["book"], icon: "book", textClass: RATING_META.book.textClass, alwaysVisible: true },
     { id: "good", label: "Good", members: ["good"], icon: "good", textClass: RATING_META.good.textClass, alwaysVisible: true },
-    { id: "best", label: "Best", members: ["best", "bestFork", "bestPin"], icon: "best", textClass: RATING_META.best.textClass, alwaysVisible: true },
-    { id: "bestFork", label: "Forking Best", members: ["bestFork"], icon: "bestFork", textClass: RATING_META.bestFork.textClass, alwaysVisible: false, parent: "best" },
-    { id: "bestPin", label: "Pinning Best", members: ["bestPin"], icon: "bestPin", textClass: RATING_META.bestPin.textClass, alwaysVisible: false, parent: "best" },
+    { id: "best", label: "Best", members: ["best"], icon: "best", textClass: RATING_META.best.textClass, alwaysVisible: true },
+    { id: "tactical", label: "Tactical", members: ["tactical"], icon: "tactical", textClass: RATING_META.tactical.textClass, alwaysVisible: true },
     { id: "great", label: "Great", members: ["great"], icon: "great", textClass: RATING_META.great.textClass, alwaysVisible: true },
     { id: "brilliant", label: "Brilliant", members: ["genius", "tacticalBrilliant", "terminalBrilliant"], icon: "genius", textClass: RATING_META.genius.textClass, alwaysVisible: true },
     { id: "genius", label: "Genius", members: ["genius"], icon: "genius", textClass: RATING_META.genius.textClass, alwaysVisible: false, parent: "brilliant" },

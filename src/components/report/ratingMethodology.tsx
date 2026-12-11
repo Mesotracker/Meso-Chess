@@ -35,7 +35,7 @@ const SAMPLE_ACCURACIES = [70, 80, 90]
 const SAMPLE_CLASSES = ["stroke-evaluationBarWhite", "stroke-highlightGreat", "stroke-backgroundBoxBoxHighlightedHover"]
 const SAMPLE_FILL_CLASSES = ["fill-evaluationBarWhite", "fill-highlightGreat", "fill-backgroundBoxBoxHighlightedHover"]
 
-const EVENT_ORDER: moveRating[] = ["terminalBrilliant", "tacticalBrilliant", "genius", "great", "best", "basic", "mistake", "blunder", "critical"]
+const EVENT_ORDER: moveRating[] = ["terminalBrilliant", "tacticalBrilliant", "genius", "great", "tactical", "best", "basic", "mistake", "blunder", "critical"]
 const EVENT_ROW = 22
 const EVENT_HEIGHT = EVENT_ORDER.length * EVENT_ROW + 18
 const EVENT_ZERO = 270
