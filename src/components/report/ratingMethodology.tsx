@@ -24,12 +24,12 @@ const PADDING = { left: 46, right: 14, top: 14, bottom: 26 }
 const INNER_WIDTH = WIDTH - PADDING.left - PADDING.right
 const INNER_HEIGHT = HEIGHT - PADDING.top - PADDING.bottom
 
-const BASE_MAX = 2800
-const BASE_TICKS = [700, 1400, 2100, 2800]
+const BASE_MAX = 4000
+const BASE_TICKS = [1000, 2000, 3000, 4000]
 const BASE_ACCURACY_TICKS = [50, 60, 70, 75, 80, 90, 100]
 
-const SAMPLE_MAX = 1600
-const SAMPLE_TICKS = [400, 800, 1200, 1600]
+const SAMPLE_MAX = 2400
+const SAMPLE_TICKS = [600, 1200, 1800, 2400]
 const SAMPLE_MOVE_TICKS = [3, 15, 30, 45, 60]
 const SAMPLE_ACCURACIES = [70, 80, 90]
 const SAMPLE_CLASSES = ["stroke-evaluationBarWhite", "stroke-highlightGreat", "stroke-backgroundBoxBoxHighlightedHover"]
@@ -106,15 +106,15 @@ export default function RatingMethodology(props: { className?: string, username?
             <div className="mt-4 flex flex-col gap-3">
                 <p className="text-sm text-foregroundGrey leading-relaxed">
                     Every move is compared with the engine&apos;s evaluation. The rating is an estimate built from three things: the accuracy of the moves,
-                    how many moves were actually rated, and the kind of moves that were played. It is deliberately cautious: short games and short phases are
-                    pulled toward {PRIOR_RATING} Elo, and rewards for flashy moves are capped.
+                    how many moves were actually rated, and the kind of moves that were played. Short games and short phases are pulled toward {PRIOR_RATING} Elo,
+                    and the effect of flashy moves and errors is capped.
                 </p>
 
                 <DepthComparison username={username} />
 
                 <ChartCard
                     title="Accuracy → base rating"
-                    caption={`The base curve is anchored at ${BASE_ACCURACY_ANCHOR}% accuracy = ${BASE_ELO_ANCHOR} Elo and grows exponentially. ${Math.round((Math.exp(BASE_ELO_GROWTH) - 1) * 1000) / 10}% per accuracy point: 90% is about ${BASE_AT_90} Elo, 100% about ${BASE_AT_100}.`}
+                    caption={`The base curve is anchored at ${BASE_ACCURACY_ANCHOR}% accuracy = ${BASE_ELO_ANCHOR} Elo and grows exponentially. ${Math.round((Math.exp(BASE_ELO_GROWTH) - 1) * 1000) / 10}% per accuracy point: 90% is about ${BASE_AT_90} Elo, 100% about ${BASE_AT_100}. The final rating is capped at ${MAX_ELO} Elo.`}
                 >
                     <div className="w-full overflow-x-auto">
                     <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Base rating curve by accuracy">

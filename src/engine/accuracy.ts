@@ -49,34 +49,34 @@ const ACCURACY_DECAY = 0.04354
 const ACCURACY_OFFSET = 3.1669
 const MISSED_MATE_ACCURACY_CAP = 55
 
-// Game rating calibration. Accuracy sets the base of the scale (75% accuracy is
-// around 700 Elo) and the moves actually played move it up or down: brilliants
-// and great moves reward, basic moves cost a little, and mistakes, blunders and
-// critical moves are punished hard. Rewards stay deliberately modest so one
-// flashy sacrifice cannot inflate a whole game.
+// Game rating calibration. Accuracy sets the base of the scale (90% accuracy is
+// around 2400 Elo) and the moves actually played nudge it up or down. Accuracy
+// already reflects the cost of errors, so the move deltas are small: brilliants
+// and great moves add a little, basic moves cost a little, and mistakes,
+// blunders and critical moves cost more.
 export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
-    terminalBrilliant: 110,
-    tacticalBrilliant: 100,
-    genius: 95,
-    great: 20,
-    tactical: 6,
-    best: 4,
+    terminalBrilliant: 80,
+    tacticalBrilliant: 70,
+    genius: 60,
+    great: 15,
+    tactical: 5,
+    best: 3,
     good: 0,
     book: 0,
     forced: 0,
-    basic: -12,
-    mistake: -45,
-    blunder: -110,
-    critical: -160,
+    basic: -3,
+    mistake: -20,
+    blunder: -50,
+    critical: -70,
 }
 
 export const MAX_RATING_BONUS = 240
-export const MAX_RATING_PENALTY = 600
-export const BASE_ACCURACY_ANCHOR = 75
-export const BASE_ELO_ANCHOR = 700
-export const BASE_ELO_GROWTH = 0.052
-export const PRIOR_MOVES = 14
-export const PRIOR_RATING = 800
+export const MAX_RATING_PENALTY = 300
+export const BASE_ACCURACY_ANCHOR = 90
+export const BASE_ELO_ANCHOR = 2400
+export const BASE_ELO_GROWTH = 0.045
+export const PRIOR_MOVES = 6
+export const PRIOR_RATING = 1000
 export const MIN_ELO = 100
 export const MAX_ELO = 3000
 
@@ -84,7 +84,7 @@ export type accuracyPhaseId = "opening" | "middlegame" | "endgame"
 
 // Phase ratings need extra evidence. Short phases are noisy and endgame
 // accuracy saturates in simplified positions (almost any safe move keeps a
-// winning evaluation), so these priors keep each phase close to the 800
+// winning evaluation), so these priors keep each phase close to the 1000
 // baseline until enough moves back up the estimate.
 export const PHASE_PRIOR_MOVES: Record<accuracyPhaseId, number> = {
     opening: 2,
@@ -299,7 +299,7 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
 }
 
 export function accuracyToBaseElo(accuracy: number) {
-    // Exponential curve anchored at 75% accuracy = 700 Elo, so every extra
+    // Exponential curve anchored at 90% accuracy = 2400 Elo, so every extra
     // accuracy point is worth more the better the game already is.
     const normalized = clamp(accuracy, 0, 100)
     return BASE_ELO_ANCHOR * Math.exp(BASE_ELO_GROWTH * (normalized - BASE_ACCURACY_ANCHOR))
@@ -328,8 +328,8 @@ export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEv
     const base = accuracyToBaseElo(accuracy)
 
     // Accuracy from a single game is a noisy sample, so the base is shrunk
-    // toward the middle of the scale for short games. The moves that were
-    // actually played are facts, so they are applied on top in full.
+    // toward the prior for short games. The moves that were actually played
+    // are facts, so they are applied on top.
     const shrunkBase = (base * ratedMoves + PRIOR_RATING * PRIOR_MOVES) / (ratedMoves + PRIOR_MOVES)
     const rating = shrunkBase + getRatingAdjustment(events)
 
@@ -357,16 +357,16 @@ export const SKILL_LEVELS = ["Novice", "Beginner", "Intermediate", "Club", "Adva
 export type skillLevel = typeof SKILL_LEVELS[number]
 
 // The game rating is mapped onto chess skill labels in 300-point bands. The
-// top titles stay rare: a game has to be close to flawless to read as a
+// top titles stay rare: a game has to be close to flawless to read as a super
 // grandmaster, which is what the accuracy anchor and move events produce.
 const SKILL_BANDS: { level: skillLevel, minElo: number }[] = [
-    { level: "Super Grandmaster", minElo: 2500 },
-    { level: "Grandmaster", minElo: 2100 },
-    { level: "Candidate Master", minElo: 1800 },
-    { level: "Advanced", minElo: 1500 },
-    { level: "Club", minElo: 1200 },
-    { level: "Intermediate", minElo: 900 },
-    { level: "Beginner", minElo: 600 },
+    { level: "Super Grandmaster", minElo: 2700 },
+    { level: "Grandmaster", minElo: 2400 },
+    { level: "Candidate Master", minElo: 2100 },
+    { level: "Advanced", minElo: 1800 },
+    { level: "Club", minElo: 1500 },
+    { level: "Intermediate", minElo: 1200 },
+    { level: "Beginner", minElo: 900 },
     { level: "Novice", minElo: 0 },
 ]
 

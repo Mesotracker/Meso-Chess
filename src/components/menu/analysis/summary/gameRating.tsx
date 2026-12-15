@@ -1,5 +1,5 @@
 import { moveRating } from "@/engine/stockfish"
-import { accuracyPhases, accuracyToElo, getRatingPhase, MIN_RATED_MOVES, ratingEventCounts } from "@/engine/accuracy"
+import { accuracyPhases, accuracyToElo, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, PRIOR_RATING, ratingEventCounts } from "@/engine/accuracy"
 import RatingBox from "./ratingBox"
 import RatingSVG from "@/components/svg/rating"
 
@@ -29,7 +29,7 @@ export default function GameRating(props: { reducedSummary: boolean, accuracy: {
 
     function ratingTitle(count: number) {
         if (count < MIN_RATED_MOVES) return 'Not enough rated moves'
-        return `Base rating from accuracy (75% is about 700 Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost a lot. Short games are pulled toward 800 Elo. ${count} rated moves.`
+        return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost more. Short games are pulled toward ${PRIOR_RATING} Elo. ${count} rated moves.`
     }
 
     return (
