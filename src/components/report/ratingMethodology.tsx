@@ -108,7 +108,7 @@ export default function RatingMethodology(props: { className?: string, username?
                 <p className="text-sm text-foregroundGrey leading-relaxed">
                     Every move is compared with the engine&apos;s evaluation. The rating is an estimate built from four things: the accuracy of the moves,
                     how many moves were actually rated, the kind of moves that were played, and the opponent&apos;s rating. Short games and short phases are pulled toward {PRIOR_RATING} Elo,
-                    the effect of flashy moves and errors is capped, and a game cannot rate more than {OPPONENT_RATING_MARGIN} Elo above the opponent.
+                    the effect of flashy moves and errors is capped, and ratings above the opponent&apos;s level are bent down on a curve that levels off at opponent rating + {OPPONENT_RATING_MARGIN} Elo.
                 </p>
 
                 <DepthComparison username={username} />
@@ -233,7 +233,7 @@ export default function RatingMethodology(props: { className?: string, username?
                             <li>Game accuracy is a weighted average of those moves, so a single blunder costs more than several small inaccuracies.</li>
                             <li>The report scans at the depth level you choose (8, 12 or 16), the main analysis uses its own depth setting, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
                             <li>Deeper scans see more tactics, so the same game can get a different accuracy and rating at each depth. The comparison above measures that change on your own games.</li>
-                            <li>A game rating is capped at the opponent&apos;s rating + {OPPONENT_RATING_MARGIN} when the opponent rating is known. This is the same margin FIDE gives a single win, and it stops one clean game against weaker opposition from producing an unrealistic rating.</li>
+                            <li>When the opponent rating is known, a game rating above the opponent&apos;s level follows an exponential curve toward the opponent&apos;s rating + {OPPONENT_RATING_MARGIN}, the same margin FIDE gives a single win. The curve bends smoothly instead of cutting off, so stronger opposition still supports a higher rating.</li>
                             <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
                         </ul>
                     </div>

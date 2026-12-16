@@ -29,7 +29,7 @@ export default function GameRating(props: { reducedSummary: boolean, accuracy: {
 
     function ratingTitle(count: number, opponentRating: number | null) {
         if (count < MIN_RATED_MOVES) return 'Not enough rated moves'
-        const cap = opponentRating ? ` Capped at ${opponentRating + OPPONENT_RATING_MARGIN} Elo (opponent rating + ${OPPONENT_RATING_MARGIN}).` : ''
+        const cap = opponentRating ? ` Ratings above the opponent's level are pulled down on a curve that levels off at ${opponentRating + OPPONENT_RATING_MARGIN} Elo (opponent rating + ${OPPONENT_RATING_MARGIN}).` : ''
         return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost more. Short games are pulled toward ${PRIOR_RATING} Elo.${cap} ${count} rated moves.`
     }
 

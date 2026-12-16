@@ -79,8 +79,9 @@ export const PRIOR_MOVES = 6
 export const PRIOR_RATING = 1000
 export const MIN_ELO = 100
 export const MAX_ELO = 3000
-// A single game cannot prove a level far above the opponent. The ceiling uses
-// the same +400 as FIDE's single-game performance rating for a win.
+// A single game cannot prove a level far above the opponent. The rating levels
+// off at the opponent's rating + this margin, the same +400 that FIDE uses for
+// a single-game win.
 export const OPPONENT_RATING_MARGIN = 400
 
 export type accuracyPhaseId = "opening" | "middlegame" | "endgame"
@@ -333,12 +334,16 @@ export function parsePlayerRating(value: string | number | null | undefined) {
     return isFinite(parsed) && parsed > 0 ? parsed : null
 }
 
-// A game rating is capped by the opponent's rating. Without this, a low-rated
-// player facing weak opposition can get a huge rating from a clean, simple
-// game that the opponent never tested.
-export function capEloByOpponent(elo: number, opponentRating?: number | null) {
-    if (!opponentRating || !isFinite(opponentRating) || opponentRating <= 0) return elo
-    return Math.min(elo, opponentRating + OPPONENT_RATING_MARGIN)
+// Pull a game rating down smoothly when it rises above the opponent's rating.
+// The curve bends instead of cutting off, so a 1500-level game still reads
+// higher against an 800 player than against a 600 player, and the rating only
+// levels off at opponent rating + OPPONENT_RATING_MARGIN.
+export function adjustEloForOpponent(elo: number, opponentRating?: number | null) {
+    if (!opponentRating || !isFinite(opponentRating) || opponentRating <= 0 || elo <= opponentRating) return elo
+
+    const excess = elo - opponentRating
+    const rise = OPPONENT_RATING_MARGIN * -Math.expm1(-excess / OPPONENT_RATING_MARGIN)
+    return opponentRating + rise
 }
 
 export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEventCounts = {}, opponentRating?: number | null) {
@@ -350,7 +355,7 @@ export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEv
     // toward the prior for short games. The moves that were actually played
     // are facts, so they are applied on top.
     const shrunkBase = (base * ratedMoves + PRIOR_RATING * PRIOR_MOVES) / (ratedMoves + PRIOR_MOVES)
-    const rating = capEloByOpponent(shrunkBase + getRatingAdjustment(events), opponentRating)
+    const rating = adjustEloForOpponent(shrunkBase + getRatingAdjustment(events), opponentRating)
 
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }
@@ -366,7 +371,7 @@ export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRa
     const base = accuracyToBaseElo(accuracy)
     const shrunkBase = (base * ratedMoves + PRIOR_RATING * priorMoves) / (ratedMoves + priorMoves)
     const eventFactor = ratedMoves / (ratedMoves + PHASE_EVENT_PRIOR)
-    const rating = capEloByOpponent(shrunkBase + getRatingAdjustment(events) * eventFactor, opponentRating)
+    const rating = adjustEloForOpponent(shrunkBase + getRatingAdjustment(events) * eventFactor, opponentRating)
 
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }
