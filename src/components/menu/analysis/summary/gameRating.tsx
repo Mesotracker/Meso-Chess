@@ -1,5 +1,5 @@
 import { moveRating } from "@/engine/stockfish"
-import { accuracyPhases, accuracyToElo, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, PRIOR_RATING, ratingEventCounts } from "@/engine/accuracy"
+import { accuracyPhases, accuracyToElo, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, OPPONENT_RATING_MARGIN, PRIOR_RATING, ratingEventCounts } from "@/engine/accuracy"
 import RatingBox from "./ratingBox"
 import RatingSVG from "@/components/svg/rating"
 
@@ -19,17 +19,18 @@ function RatingIcon(props: { ratingPhase: { rating: moveRating | null, accuracy:
     return <RatingSVG draggable rating={rating} size={30} title={titleText + ': ' + accuracy} />
 }
 
-export default function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases, events: { w: ratingEventCounts, b: ratingEventCounts } }) {
-    const { accuracy, accuracyPhases, rated, reducedSummary, events } = props
+export default function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
+    const { accuracy, accuracyPhases, rated, reducedSummary, events, opponentRatings } = props
 
-    function estimatedRating(value: number, count: number, ratingEvents: ratingEventCounts) {
+    function estimatedRating(value: number, count: number, ratingEvents: ratingEventCounts, opponentRating: number | null) {
         if (count < MIN_RATED_MOVES) return '-'
-        return topElo(accuracyToElo(value, count, ratingEvents))
+        return topElo(accuracyToElo(value, count, ratingEvents, opponentRating))
     }
 
-    function ratingTitle(count: number) {
+    function ratingTitle(count: number, opponentRating: number | null) {
         if (count < MIN_RATED_MOVES) return 'Not enough rated moves'
-        return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost more. Short games are pulled toward ${PRIOR_RATING} Elo. ${count} rated moves.`
+        const cap = opponentRating ? ` Capped at ${opponentRating + OPPONENT_RATING_MARGIN} Elo (opponent rating + ${OPPONENT_RATING_MARGIN}).` : ''
+        return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost more. Short games are pulled toward ${PRIOR_RATING} Elo.${cap} ${count} rated moves.`
     }
 
     return (
@@ -37,8 +38,8 @@ export default function GameRating(props: { reducedSummary: boolean, accuracy: {
             <div className="flex flex-row w-full justify-between items-center">
                 <span className="font-bold text-foregroundGrey reduceSummary:text-lg text-base" title="Base rating from accuracy, adjusted for the moves played. Short games are pulled toward the middle.">{reducedSummary ? '' : 'Game '}Rating</span>
                 <div className="flex flex-row reduceSummary:w-[262px] reduceSummary:min-w-[262px] min-w-[160px] w-[160px] justify-between">
-                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.w)} white>{estimatedRating(accuracy.w, rated.w, events.w)}</RatingBox>
-                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.b)}>{estimatedRating(accuracy.b, rated.b, events.b)}</RatingBox>
+                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.w, opponentRatings.w)} white>{estimatedRating(accuracy.w, rated.w, events.w, opponentRatings.w)}</RatingBox>
+                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.b, opponentRatings.b)}>{estimatedRating(accuracy.b, rated.b, events.b, opponentRatings.b)}</RatingBox>
                 </div>
             </div>
             <div className="flex flex-row w-full justify-between items-center">

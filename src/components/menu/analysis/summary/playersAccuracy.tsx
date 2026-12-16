@@ -3,8 +3,8 @@ import { accuracyToElo, getSkillLevel, MIN_RATED_MOVES, ratingEventCounts } from
 import Profile from "../../../svg/profile";
 import RatingBox from "./ratingBox";
 
-export default function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number }, events: { w: ratingEventCounts, b: ratingEventCounts } }) {
-    const { players, accuracy, rated, events } = props
+export default function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number }, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
+    const { players, accuracy, rated, events, opponentRatings } = props
 
     function displayAccuracy(value: number, count: number) {
         if (count < MIN_RATED_MOVES) return '-'
@@ -16,17 +16,17 @@ export default function PlayersAccuracy(props: { reducedSummary: boolean, player
         return `${count} rated moves`
     }
 
-    function displaySkill(value: number, count: number, ratingEvents: ratingEventCounts) {
+    function displaySkill(value: number, count: number, ratingEvents: ratingEventCounts, opponentRating: number | null) {
         if (count < MIN_RATED_MOVES) return { level: '-', title: accuracyTitle(count) }
 
-        const elo = accuracyToElo(value, count, ratingEvents)
+        const elo = accuracyToElo(value, count, ratingEvents, opponentRating)
         const level = getSkillLevel(elo)
 
         return { level, title: `${level} · game rating ${elo} Elo` }
     }
 
-    const whiteSkill = displaySkill(accuracy.w, rated.w, events.w)
-    const blackSkill = displaySkill(accuracy.b, rated.b, events.b)
+    const whiteSkill = displaySkill(accuracy.w, rated.w, events.w, opponentRatings.w)
+    const blackSkill = displaySkill(accuracy.b, rated.b, events.b, opponentRatings.b)
 
     return (
         <div className="w-[85%] flex flex-col items-end gap-3">

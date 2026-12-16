@@ -4,7 +4,7 @@ import RatingCount from "./ratingCount";
 import PlayersAccuracy from "./playersAccuracy";
 import GameRating from "./gameRating";
 import { move } from "@/engine/stockfish";
-import { getAccuracyModel } from "@/engine/accuracy";
+import { getAccuracyModel, parsePlayerRating } from "@/engine/accuracy";
 import GameChart from "../gameChart";
 import AccuracyChart from "./accuracyChart";
 import RatingMethodology from "@/components/report/ratingMethodology";
@@ -18,6 +18,9 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
     const componentRef = useRef<HTMLDivElement>(null)
 
     const accuracyModel = useMemo(() => getAccuracyModel(moves), [moves])
+    const whiteRating = parsePlayerRating(players[0]?.elo)
+    const blackRating = parsePlayerRating(players[1]?.elo)
+    const opponentRatings = { w: blackRating, b: whiteRating }
 
     useEffect(() => {
         const observer = new ResizeObserver(entries => {
@@ -36,11 +39,11 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
         <div ref={componentRef} className="flex flex-col gap-3 items-center">
             <GameChart setMoveNumber={setMoveNumber} moves={moves} container={container} moveNumber={moveNumber} setAnimation={setAnimation} setForward={setForward} />
             <AccuracyChart series={accuracyModel.series} />
-            <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} players={players} events={accuracyModel.events} />
+            <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} players={players} events={accuracyModel.events} opponentRatings={opponentRatings} />
             <hr className="border-neutral-600 w-[85%]" />
             <RatingCount moves={moves} />
             <hr className="border-neutral-600 w-[85%]" />
-            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} events={accuracyModel.events} />
+            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} events={accuracyModel.events} opponentRatings={opponentRatings} />
             <RatingMethodology className="w-[85%]" />
         </div>
     )

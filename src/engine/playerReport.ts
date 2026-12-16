@@ -422,7 +422,7 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
 
         return {
             accuracy: phaseAccuracy,
-            elo: phaseAccuracy === null ? null : accuracyToPhaseElo(phaseAccuracy, moves, ratedMoves, phaseEvents, phase),
+            elo: phaseAccuracy === null ? null : accuracyToPhaseElo(phaseAccuracy, moves, ratedMoves, phaseEvents, phase, opponent.rating),
             moves,
             mistakes: phaseEvents.mistake ?? 0,
             blunders: phaseEvents.blunder ?? 0,
@@ -441,7 +441,7 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
         playerRating: playerSide.rating,
         result: getResult(game, color),
         accuracy,
-        elo: accuracy === null ? null : accuracyToElo(accuracy, ratedMoves, events),
+        elo: accuracy === null ? null : accuracyToElo(accuracy, ratedMoves, events, opponent.rating),
         ratedMoves,
         moveCounts: countMoveRatings(moves, color),
         brilliants: { genius, tactical, terminal, total: genius + tactical + terminal },

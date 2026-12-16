@@ -6,6 +6,8 @@ import RatingSVG from "../svg/rating"
 import RatingMethodology from "./ratingMethodology"
 import MovePie from "./movePie"
 import ReportTrend from "./reportTrend"
+import FideEloChart from "./fideEloChart"
+import StrengthRadar from "./strengthRadar"
 import { capitalize, formatReportDate, formatReportWindow } from "./format"
 
 function resultLabel(result: "win" | "loss" | "draw") {
@@ -222,7 +224,12 @@ export default function ReportResults(props: {
 
             <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
                 <ReportTrend games={summary.trend} />
+                <FideEloChart games={summary.games} />
+            </div>
+
+            <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
                 <MovePie counts={summary.moveCounts} games={summary.games.length} />
+                <StrengthRadar summary={summary} />
             </div>
 
             <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
