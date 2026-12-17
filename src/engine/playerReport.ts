@@ -359,7 +359,7 @@ export function createReportEngine() {
     const wasm = typeof WebAssembly === "object" && typeof WebAssembly.validate === "function"
     const file = wasm ? "stockfish-single.js" : "stockfish-asm.js"
 
-    return new Worker(`${basePath}/engine/${file}`)
+    return new window.Worker(`${basePath}/engine/${file}`)
 }
 
 export async function fetchReportOpenings(signal: AbortSignal): Promise<openings> {
