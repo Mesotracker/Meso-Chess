@@ -13,9 +13,12 @@ export const FIDE_MAX_RATING = 4000
 export const FIDE_PROJECTION_DAYS = 90
 export const FIDE_PROJECTION_MIN_GAMES = 4
 export const FIDE_PROJECTION_MIN_SPAN_DAYS = 7
-export const FIDE_PROJECTION_DAMPING_DAYS = 45
+export const FIDE_PROJECTION_RECENT_DAYS = 7
+export const FIDE_PROJECTION_RECENT_WEIGHT = 0.65
+export const FIDE_PROJECTION_MAX_RECENT_SLOPE = 5
+export const FIDE_PROJECTION_DAMPING_DAYS = 30
 export const FIDE_PROJECTION_MIN_RANGE = 50
-export const FIDE_PROJECTION_MAX_RANGE = 600
+export const FIDE_PROJECTION_MAX_RANGE = 800
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -112,10 +115,12 @@ function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), max)
 }
 
-// Projects the FIDE-style rating 3 months past the newest rated game with a
-// straight-line trend fitted to the rating after each game. A short history is
-// pulled toward the current rating, and the range widens when the trend is
-// uncertain or the sample is small. Returns null until there is enough history.
+// Projects the FIDE-style rating 3 months past the newest rated game. The trend
+// leans toward the last week's overall change and blends it with the
+// full-history straight-line fit. A short history is pulled toward the current
+// rating. The range covers the line-fit error, last week's overall change and
+// the straight-line forecast, so it widens when recent form and the long trend
+// disagree. Returns null until there is enough history.
 export function projectFideElo(history: FideEloHistory): FideEloProjection | null {
     const games = history.games
     if (games.length < FIDE_PROJECTION_MIN_GAMES) return null
@@ -153,16 +158,40 @@ export function projectFideElo(history: FideEloHistory): FideEloProjection | nul
     const lastX = xs[count - 1]
     const targetX = lastX + FIDE_PROJECTION_DAYS
     const currentRating = ys[count - 1]
-    const rawForecast = intercept + slope * targetX
+
+    // Overall rating change over the last week, starting from the rating before
+    // the first game in that window.
+    const weekStartTime = lastTime - FIDE_PROJECTION_RECENT_DAYS * DAY_MS
+    const firstRecentIndex = games.findIndex(game => game.endTime >= weekStartTime)
+    const weekStartRating = firstRecentIndex > 0
+        ? games[firstRecentIndex - 1].ratingAfter
+        : games[firstRecentIndex].ratingBefore
+    const weeklyTrend = currentRating - weekStartRating
+    const recentSlope = clamp(
+        weeklyTrend / FIDE_PROJECTION_RECENT_DAYS,
+        -FIDE_PROJECTION_MAX_RECENT_SLOPE,
+        FIDE_PROJECTION_MAX_RECENT_SLOPE
+    )
+    const trendSlope = FIDE_PROJECTION_RECENT_WEIGHT * recentSlope + (1 - FIDE_PROJECTION_RECENT_WEIGHT) * slope
+
+    const rawProjection = currentRating + trendSlope * FIDE_PROJECTION_DAYS
     const damping = spanDays / (spanDays + FIDE_PROJECTION_DAMPING_DAYS)
-    const dampedChange = (rawForecast - currentRating) * damping
+    const dampedChange = (rawProjection - currentRating) * damping
     const projectedRating = clamp(currentRating + dampedChange, FIDE_MIN_RATING, FIDE_MAX_RATING)
 
+    const lineFitForecast = intercept + slope * targetX
     const forecastError = residualError * Math.sqrt(1 + 1 / count + Math.pow(targetX - meanX, 2) / sxx)
-    const dampingGap = Math.abs(rawForecast - projectedRating)
-    const halfWidth = Math.min(
-        FIDE_PROJECTION_MAX_RANGE,
-        Math.max(FIDE_PROJECTION_MIN_RANGE, 1.96 * forecastError + dampingGap * 0.5)
+    const dampingGap = Math.abs(rawProjection - projectedRating)
+    const lineFitGap = Math.abs(lineFitForecast - projectedRating)
+    const halfWidth = clamp(
+        Math.max(
+            FIDE_PROJECTION_MIN_RANGE,
+            1.96 * forecastError + dampingGap * 0.5,
+            Math.abs(weeklyTrend),
+            lineFitGap
+        ),
+        FIDE_PROJECTION_MIN_RANGE,
+        FIDE_PROJECTION_MAX_RANGE
     )
 
     return {

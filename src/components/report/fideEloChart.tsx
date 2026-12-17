@@ -166,7 +166,7 @@ export default function FideEloChart(props: { games: ReportGame[] }) {
             <p className="text-xs text-foregroundGrey leading-snug">
                 Rated games only. Each result moves the rating by the FIDE expected score against the opponent&apos;s rating and the K-factor
                 ({FIDE_K_NEW} for the first {FIDE_NEW_GAME_LIMIT} games, {FIDE_K_STANDARD} below {FIDE_TOP_RATING}, {FIDE_K_TOP} at {FIDE_TOP_RATING}+),
-                starting from the earliest Chess.com rating in this range. The dashed line projects the recent trend 3 months ahead; the shaded band is the likely range.
+                starting from the earliest Chess.com rating in this range. The dashed line projects 3 months ahead, leaning toward the last week&apos;s trend over the full straight-line fit; the shaded band is the likely range, covering last week&apos;s overall change, the line-fit error and the straight-line estimate.
             </p>
             {hasHistory ? (
                 <>
