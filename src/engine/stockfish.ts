@@ -925,10 +925,18 @@ export async function parsePosition(stockfish: Worker, chess: Chess, depth: numb
 
 export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
     return new Promise(async (resolve, reject) => {
+        let settled = false
+
+        function rejectOnce(error: Error) {
+            if (settled) return
+            settled = true
+            reject(error)
+        }
+
         function handleAbort() {
-            reject(new Error('canceled'))
             signal.removeEventListener('abort', handleAbort)
             setProgress(0)
+            rejectOnce(new Error('canceled'))
         }
 
         signal.addEventListener('abort', handleAbort)
@@ -940,7 +948,8 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
         try {
             chess.loadPgn(pgn)
         } catch {
-            reject(new Error('pgn'))
+            rejectOnce(new Error('pgn'))
+            return
         }
 
         const headers = chess.header()
@@ -963,12 +972,21 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
             await waitTillReady(stockfish, signal)
         } catch {
             handleAbort()
+            return
         }
 
-        if (signal.aborted) handleAbort()
+        if (signal.aborted) {
+            handleAbort()
+            return
+        }
 
         let moveNumber = 0, previousBestMoveSan, previousSacrifice = false, previousStaticEvals: string[][] = []
         for (const move of history) {
+            if (signal.aborted) {
+                handleAbort()
+                return
+            }
+
             if (moveNumber === 0) {
                 chess.load(move.before)
                 const {
@@ -997,6 +1015,11 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
 
                 onMove?.(moves[moves.length - 1], moves.length - 1, totalMoves + 1)
 
+                if (signal.aborted) {
+                    handleAbort()
+                    return
+                }
+
                 previousStaticEvals = newPreviousStaticEvals
                 previousSacrifice = false
                 previousBestMoveSan = bestMoveSan
@@ -1018,6 +1041,11 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
                 whiteEval,
                 mateInWhite,
             } = await parseMove(stockfish, depth, move, chess, previousStaticEvals, previousBestMoveSan, previousSacrifice, openings, handleAbort, signal)
+
+            if (signal.aborted) {
+                handleAbort()
+                return
+            }
 
             moves.push({
                 fen,
@@ -1051,6 +1079,13 @@ export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openi
             setProgress((progress / totalMoves) * 100)
         }
 
+        if (signal.aborted) {
+            handleAbort()
+            return
+        }
+
+        settled = true
+        signal.removeEventListener('abort', handleAbort)
         resolve({ metadata, moves })
     })
 }

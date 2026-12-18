@@ -15,6 +15,9 @@ import { ErrorsContext } from "@/context/errors"
 import { maxVertical, navTop } from "../../../tailwind.config"
 import { ConfigContext } from "@/context/config"
 import GameButtons from "../menu/analysis/gameButtons"
+import { fetchReportOpenings } from "@/engine/playerReport"
+import { findOpening, getOpeningBookIndex } from "@/engine/openings"
+import { getCachedGameReview, rememberRecentReview, saveGameReview } from "@/engine/gameReview"
 
 // const NOT_SUPPORTED_WASM_THREADS_WARNING = ['WebAssembly threads not supported', 'The app may run slower. Try updating your browser for better performance.']
 const NOT_SUPPORTED_WASM_WARNING = ['WebAssembly not supported', 'The app may run very slow. Try updating your browser for better performance.']
@@ -90,7 +93,7 @@ export default function Game() {
     const [moveNumber, setMoveNumber] = analyzeContext.moveNumber
     const [game, setGame] = analyzeContext.game
     const [data] = analyzeContext.data
-    const [pageState, setPageState] = analyzeContext.pageState
+    const [, setPageState] = analyzeContext.pageState
     const [forward, setForward] = analyzeContext.forward
     const [animation, setAnimation] = analyzeContext.animation
     const [white, setWhite] = analyzeContext.white
@@ -98,7 +101,10 @@ export default function Game() {
     const [materialAdvantage] = analyzeContext.materialAdvantage
     const [result, setResult] = analyzeContext.result
     const setProgress = analyzeContext.progress[1]
-    const [tab, setTab] = analyzeContext.tab
+    const [, setAnalysisStep] = analyzeContext.analysisStep
+    const [, setOpeningName] = analyzeContext.openingName
+    const [, setRetryMoment] = analyzeContext.retryMoment
+    const [, setTab] = analyzeContext.tab
     const [analyzeController, setAnalyzeController] = analyzeContext.analyzeController
     const [customLine, setCustomLine] = analyzeContext.customLine
     const [returnedToNormalGame, setReturnedToNormalGame] = analyzeContext.returnedToNormalGame
@@ -119,7 +125,6 @@ export default function Game() {
     const gameRef = useRef<HTMLDivElement>(null)
 
     const intervalRef = useRef<NodeJS.Timeout>()
-    const tabRef = useRef(tab)
 
     const dragRef = useRef(drag)
 
@@ -157,11 +162,19 @@ export default function Game() {
     }, [drag])
 
     useEffect(() => {
-        (async () => {
-            const openingsRes = await fetch(`${process.env.NEXT_PUBLIC_BASE_PATH}/openings/openings.json`)
-            const openings = await openingsRes.json()
-            setOpenings(openings as openings)
-        })()
+        const controller = new AbortController()
+        let active = true
+
+        fetchReportOpenings(controller.signal)
+            .then(book => {
+                if (active) setOpenings(book)
+            })
+            .catch(() => {})
+
+        return () => {
+            active = false
+            controller.abort()
+        }
     }, [])
 
     useEffect(() => {
@@ -189,21 +202,20 @@ export default function Game() {
         const hash = Math.min(isMobile ? 64 : 256, Math.floor(getAproxMemory() / 8))
 
         const errorTimeout = setTimeout(() => pushPageError(setErrors, 'The browser is having some troubles loading Stockfish', "If the app doesn't work properly try restarting the browser."), 15000);
-        (async () => {
-            await prepareStockfish(stockfish, threads, hash)
-            clearTimeout(errorTimeout)
-        })()
+        prepareStockfish(stockfish, threads, hash)
+            .then(() => clearTimeout(errorTimeout))
+            .catch(() => {})
 
-        return () => clearTimeout(errorTimeout)
+        return () => {
+            clearTimeout(errorTimeout)
+            if (engineWorkerRef.current === stockfish) engineWorkerRef.current = null
+            stockfish.terminate()
+        }
     }, [])
 
     useEffect(() => {
         setAnimation(false)
     }, [moveNumber, customLine.moveNumber])
-
-    useEffect(() => {
-        tabRef.current = tab
-    }, [tab])
 
     useEffect(() => {
         clearInterval(intervalRef.current)
@@ -274,10 +286,13 @@ export default function Game() {
     useEffect(() => {
         let lastPressed = 0
         function handleKeyDown(e: KeyboardEvent) {
-            const element = e.target as HTMLElement
-            const focusableInputTypes = ['text', 'number', 'password', 'email', 'search', 'tel', 'url']
-            if (element.tagName === 'INPUT' && focusableInputTypes.includes(element.getAttribute('type') ?? '')) return
-            if (element.tagName === 'TEXTAREA') return
+            if (e.defaultPrevented) return
+
+            const element = e.target
+            if (element instanceof Element) {
+                const interactive = element.closest('input, textarea, select, button, a, [contenteditable="true"], [role="slider"], [role="tab"], [role="button"]')
+                if (interactive) return
+            }
 
             const now = new Date().getTime()
             const minPressInterval = 25
@@ -333,22 +348,11 @@ export default function Game() {
 
                     lastPressed = new Date().getTime()
                     break
-                case 'Tab':
-                    e.preventDefault()
-                    if (now - lastPressed < minPressInterval) return
-
-                    const tab = tabRef.current
-
-                    if (pageState === "analyze") {
-                        if (tab === 'summary') setTab('moves')
-                        else if (tab === 'moves') setTab('summary')
-                    }
-                    break
             }
         }
 
         document.addEventListener('keydown', handleKeyDown)
-        return () => window.removeEventListener('keydown', handleKeyDown)
+        return () => document.removeEventListener('keydown', handleKeyDown)
     }, [])
 
     async function handlePGN(pgn: string, depth: number) {
@@ -357,9 +361,14 @@ export default function Game() {
         sandboxSessionRef.current++
         setSandbox(false)
         setSuggesting(false)
+        setAnalyzingMove(false)
+        setPlaying(false)
+        setRetryMoment(null)
         setPageState('loading')
+        setProgress(0)
+        setAnalysisStep({ current: 0, total: 0 })
 
-        if (!pgn) {
+        if (!pgn.trim()) {
             pushPageError(setErrors, PGN_ERROR[0], PGN_ERROR[1])
             setPageState('default')
             return
@@ -374,10 +383,64 @@ export default function Game() {
         }
 
         const stockfish = engineWorkerRef.current
-        if (!stockfish) return
+        if (!stockfish) {
+            pushPageError(setErrors, 'Error analyzing game', 'The engine is not ready. Reload the page and try again.')
+            setPageState('default')
+            return
+        }
+
+        const controller = new AbortController()
+        const signal = controller.signal
+        setAnalyzeController(controller)
+
+        let applied = false
 
         try {
-            const { metadata, moves } = await parsePGN(stockfish, pgn, depth, openings, setProgress, analyzeController.signal)
+            const [bookResult, cached] = await Promise.all([
+                fetchReportOpenings(signal).catch(error => {
+                    if (signal.aborted) throw error
+                    return {} as openings
+                }),
+                getCachedGameReview(pgn, depth),
+            ])
+
+            if (signal.aborted) throw new Error('canceled')
+
+            const book = bookResult
+            setOpenings(book)
+            setOpeningName(findOpening(pgn, getOpeningBookIndex(book))?.name ?? null)
+
+            if (cached) {
+                setTime(cached.metadata.time)
+                setPlayers(cached.metadata.players)
+                setGame(cached.moves)
+                setResult(cached.metadata.result)
+                setAnimation(false)
+                setArrows(createArrowsObject(cached.moves.length))
+                setCustomLine({ moveNumber: -1, moves: [], arrows: {} })
+                setReturnedToNormalGame(null)
+                setAnalyzingMove(false)
+                await rememberRecentReview(pgn, depth, cached.metadata, cached.moves)
+                if (signal.aborted) throw new Error('canceled')
+                applied = true
+                setPageState('analyze')
+                return
+            }
+
+            const { metadata, moves } = await parsePGN(
+                stockfish,
+                pgn,
+                depth,
+                book,
+                setProgress,
+                signal,
+                (_entry, index, total) => {
+                    const totalMoves = Math.max(0, total - 1)
+                    setAnalysisStep({ current: Math.min(index, totalMoves), total: totalMoves })
+                }
+            )
+
+            if (signal.aborted) throw new Error('canceled')
 
             setTime(metadata.time)
             setPlayers(metadata.players)
@@ -386,29 +449,43 @@ export default function Game() {
             setAnimation(false)
             setArrows(createArrowsObject(moves.length))
             setCustomLine({ moveNumber: -1, moves: [], arrows: {} })
+            setReturnedToNormalGame(null)
             setAnalyzingMove(false)
 
+            await saveGameReview(pgn, depth, metadata, moves)
+            if (signal.aborted) throw new Error('canceled')
+
             if (boardSounds) setTimeout(() => gameStartSound.play(), 100)
+            applied = true
             setPageState('analyze')
         } catch (e: any) {
-            switch (e.message) {
-                case 'pgn':
-                    pushPageError(setErrors, PGN_ERROR[0], PGN_ERROR[1])
-                    break
-                case 'canceled':
-                    setAnalyzeController(new AbortController())
-                    break
+            const message = e?.message
+            if (signal.aborted || message === 'canceled' || e?.name === 'AbortError') {
+                stockfish.postMessage('stop')
+                setAnalyzeController(new AbortController())
+            } else if (message === 'pgn') {
+                pushPageError(setErrors, PGN_ERROR[0], PGN_ERROR[1])
+            } else {
+                pushPageError(setErrors, 'Error analyzing game', 'The game could not be analyzed. Try again.')
+                setAnalyzeController(new AbortController())
             }
 
             setPageState('default')
+        } finally {
+            setProgress(0)
+            setAnalysisStep({ current: 0, total: 0 })
+            if (applied) setMoveNumber(0)
         }
-
-        setProgress(0)
-        setMoveNumber(0)
     }
 
     async function handleFEN(fen: string) {
         const FEN_ERROR = ['Error reading FEN', 'Please, provide a valid FEN.']
+        const controller = new AbortController()
+        const signal = controller.signal
+        setAnalyzeController(controller)
+        setOpeningName(null)
+        setRetryMoment(null)
+        setAnalysisStep({ current: 0, total: 0 })
 
         let move
         try {
@@ -416,6 +493,7 @@ export default function Game() {
                 sandboxSessionRef.current++
                 setSandbox(false)
                 setSuggesting(false)
+                setRetryMoment(null)
 
                 setPageState('loading')
 
@@ -458,7 +536,6 @@ export default function Game() {
                     reject(new Error("fen"))
                     return
                 }
-                const signal = analyzeController.signal
 
                 function handleAbort() {
                     reject(new Error('canceled'))
@@ -480,11 +557,13 @@ export default function Game() {
             }
 
             setPageState('default')
+            setAnalysisStep({ current: 0, total: 0 })
             return
         }
 
         setGame([move])
         setPageState('analyzeCustom')
+        setAnalysisStep({ current: 0, total: 0 })
     }
 
     useEffect(() => {
@@ -654,6 +733,9 @@ export default function Game() {
     function enterSandbox() {
         setPlaying(false)
         setAnimation(false)
+        setRetryMoment(null)
+        setCustomLine({ moveNumber: -1, moves: [], arrows: {} })
+        setReturnedToNormalGame(null)
         setSandbox(true)
         setTab('moves')
     }
@@ -665,6 +747,7 @@ export default function Game() {
         setPlaying(false)
         setAnimation(false)
         setAnalyzingMove(false)
+        setRetryMoment(null)
         setCustomLine({ moveNumber: -1, moves: [], arrows: {} })
         setReturnedToNormalGame(null)
     }

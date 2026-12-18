@@ -1,13 +1,13 @@
 import { move, moveRating } from "@/engine/stockfish"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { getLastBookMove } from "./moves/moves"
-import { getRatingCssVar } from "@/engine/ratings"
+import { getRatingCssVar, getRatingLabel } from "@/engine/ratings"
 
 function importantCssVar(rating: moveRating) {
     return getRatingCssVar(rating).slice(2)
 }
 
-function isImportantMove(moveNumber: number, rating: moveRating | undefined, prevRating: moveRating | undefined, nextRating: moveRating | undefined, lastBookMove: number): string | undefined {
+function isImportantMove(moveNumber: number, rating: moveRating | undefined, prevRating: moveRating | undefined, lastBookMove: number): string | undefined {
     if (!rating) return
 
     if (moveNumber === lastBookMove) return importantCssVar('book')
@@ -19,15 +19,32 @@ function isImportantMove(moveNumber: number, rating: moveRating | undefined, pre
     return
 }
 
+function clamp(value: number, min: number, max: number) {
+    return Math.min(Math.max(value, min), max)
+}
+
+function plyLabel(index: number, san?: string) {
+    if (index <= 0) return "Start position"
+    const number = Math.ceil(index / 2)
+    return `${number}${index % 2 === 1 ? "." : "..."} ${san ?? ""}`.trim()
+}
+
 export default function GameChart(props: { moves: move[], container: HTMLElement, moveNumber: number, setMoveNumber: (moveNumber: number) => void, setAnimation: (animation: boolean) => void, setForward: (forward: boolean) => void }) {
     const { moves, container, moveNumber, setMoveNumber, setAnimation, setForward } = props
 
-    const [hoveredMove, setHoveredMove] = useState(NaN)
-    const [importantMoves, setImportantMoves] = useState<{color: (string|undefined), move: move}[]>([])
+    const [hoveredMove, setHoveredMove] = useState<number | null>(null)
     const [size, setSize] = useState({ width: 400, height: 96 })
 
-    const totalMoves = moves.length - 1
-    const hoveredMoveX = getMoveX(hoveredMove, totalMoves) * size.width
+    const totalMoves = Math.max(0, moves.length - 1)
+    const lastBookMove = useMemo(() => getLastBookMove(moves), [moves])
+
+    const importantMoves = useMemo(() => moves.map((entry, i) => {
+        const rating = entry?.moveRating
+        const previousRating = moves[i - 1]?.moveRating
+        return { color: isImportantMove(i, rating, previousRating, lastBookMove), move: entry }
+    }), [moves, lastBookMove])
+
+    const hoveredMoveX = hoveredMove === null ? NaN : getMoveX(hoveredMove, totalMoves) * size.width
     const moveNumberX = getMoveX(moveNumber, totalMoves) * size.width
 
     useEffect(() => {
@@ -40,64 +57,41 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
         window.addEventListener('resize', setRealSize)
 
         return () => window.removeEventListener('resize', setRealSize)
-    }, [])
+    }, [container])
 
-    useEffect(() => {
-        const newImportantMoves = moves.map((move, i) => {
-            const rating = move.moveRating
-            const previousRating = moves[i - 1]?.moveRating
-            const nextRating = moves[i + 1]?.moveRating
-
-            return {color: isImportantMove(i, rating, previousRating, nextRating, lastBookMove), move: move}
-        })
-
-        setImportantMoves(newImportantMoves)
-    }, [moves])
-
-    function hoverMove(e: React.MouseEvent) {
-        if (totalMoves <= 0) return
-
-        const svg = e.currentTarget as SVGAElement
-        const svgPosition = svg.getBoundingClientRect().x
-
-        const mousePosition = e.clientX
-
-        const mouseInSvgPosition = mousePosition - svgPosition
-
-        const moveSize = size.width / totalMoves
-        if (!moveSize) return
-
-        const move = Math.round(mouseInSvgPosition / moveSize)
-
-        setHoveredMove(move)
+    function moveFromClientX(clientX: number, svg: SVGSVGElement) {
+        if (totalMoves <= 0) return null
+        const rect = svg.getBoundingClientRect()
+        if (!rect.width) return null
+        const ratio = clamp((clientX - rect.left) / rect.width, 0, 1)
+        return clamp(Math.round(ratio * totalMoves), 0, totalMoves)
     }
 
-    function changeMoveNumber() {
-        // The chart can be clicked before the pointer ever moved over it (touch,
-        // keyboard, fast clicks), so there may be no hovered move. Never write a
-        // non-finite or out-of-range move number into the app state.
-        if (!Number.isFinite(hoveredMove)) return
+    function hoverMove(e: React.PointerEvent<SVGSVGElement>) {
+        const target = moveFromClientX(e.clientX, e.currentTarget)
+        setHoveredMove(target)
+    }
 
-        const target = Math.min(Math.max(Math.round(hoveredMove), 0), totalMoves)
+    function changeMoveNumber(e: React.MouseEvent<SVGSVGElement>) {
+        // Read the pointer position directly so a tap or fast click works even
+        // when no pointer-move event happened first.
+        const target = moveFromClientX(e.clientX, e.currentTarget)
+        if (target === null) return
+
+        setHoveredMove(target)
         if (target === moveNumber) return
 
-        if (Math.abs(moveNumber - target) === 1) {
-            setAnimation(true)
-        }
-        if (target > moveNumber) {
-            setForward(true)
-        } else {
-            setForward(false)
-        }
+        if (Math.abs(moveNumber - target) === 1) setAnimation(true)
+        setForward(target > moveNumber)
         setMoveNumber(target)
     }
 
-    function getMoveY(move: move, moveNumber: number) {
+    function getMoveY(entry: move, index: number) {
         const OLD_PERCENTS = [-400, 400]
         const NEW_PERCENTS = [0.075, 0.925]
 
-        const advantage = move.previousStaticEvals?.[0] ?? ['cp', "0"]
-        const whiteMoving = moveNumber % 2 === 0
+        const advantage = entry.previousStaticEvals?.[0] ?? ['cp', "0"]
+        const whiteMoving = index % 2 === 0
 
         const parsedAdvantage = Number(advantage[1])
         const advantageAmount = (Number.isFinite(parsedAdvantage) ? parsedAdvantage : 0) * (whiteMoving ? 1 : -1)
@@ -111,75 +105,101 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
                 percent = whiteMoving ? 0 : 1
             }
         } else {
-            percent = Math.min(Math.max(rawPercent, NEW_PERCENTS[0]), NEW_PERCENTS[1])
+            percent = clamp(rawPercent, NEW_PERCENTS[0], NEW_PERCENTS[1])
         }
 
         return percent
     }
 
-    function getMoveX(moveNumber: number, maxNumber: number) {
-        if (maxNumber <= 0 || !Number.isFinite(moveNumber)) return NaN
-        return moveNumber / maxNumber
+    function getMoveX(index: number, maxNumber: number) {
+        if (maxNumber <= 0 || !Number.isFinite(index)) return NaN
+        return index / maxNumber
     }
 
     function handleKeyDown(e: React.KeyboardEvent<SVGSVGElement>) {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        let target: number | null = null
+        if (e.key === 'ArrowLeft') target = moveNumber - 1
+        else if (e.key === 'ArrowRight') target = moveNumber + 1
+        else if (e.key === 'Home') target = 0
+        else if (e.key === 'End') target = totalMoves
+        else return
+
         e.preventDefault()
-        const target = Math.min(Math.max(moveNumber + (e.key === 'ArrowRight' ? 1 : -1), 0), totalMoves)
+        e.stopPropagation()
+
+        if (target === null) return
+        target = clamp(target, 0, totalMoves)
         if (target === moveNumber) return
+
+        setHoveredMove(target)
         setAnimation(Math.abs(moveNumber - target) === 1)
         setForward(target > moveNumber)
         setMoveNumber(target)
     }
 
-    const lastBookMove = getLastBookMove(moves)
     const currentRating = moves[moveNumber]?.moveRating
     const strokeColor = currentRating && currentRating !== 'forced' ? importantCssVar(currentRating) : 'foregroundGrey'
     const hasChartPath = totalMoves > 0
 
+    const activeIndex = hoveredMove ?? moveNumber
+    const activeMove = moves[activeIndex]
+    const activeText = `${plyLabel(activeIndex, activeMove?.san)}${activeMove?.moveRating ? ` · ${getRatingLabel(activeMove.moveRating)}` : ""}`
+    const showHoverLabel = hoveredMove !== null && hoveredMove !== moveNumber
+
     return (
-        <svg
-            onClick={changeMoveNumber}
-            onMouseMove={hoverMove}
-            onMouseLeave={() => setHoveredMove(NaN)}
-            onKeyDown={handleKeyDown}
-            tabIndex={0}
-            role="img"
-            aria-label="Game evaluation chart. Click to jump to a move, or use left and right arrow keys."
-            width={size.width}
-            height={size.height}
-            className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted"
-        >
-            {hasChartPath ? (
-                <path fill="#ffffff"
-                    d={`M 0 ${size.height * 0.5} ${moves.map((move, moveNumber) => {
-                        const xRelation = getMoveX(moveNumber, totalMoves)
-                        const yRelation = 1 - getMoveY(move, moveNumber)
+        <div className="flex flex-col gap-1" style={{ width: size.width }}>
+            <svg
+                onClick={changeMoveNumber}
+                onPointerMove={hoverMove}
+                onPointerLeave={() => setHoveredMove(null)}
+                onKeyDown={handleKeyDown}
+                tabIndex={0}
+                role="slider"
+                aria-orientation="horizontal"
+                aria-label="Game evaluation chart. Click or tap to jump to a move, or use the left and right arrow keys."
+                aria-valuemin={0}
+                aria-valuemax={totalMoves}
+                aria-valuenow={clamp(moveNumber, 0, totalMoves)}
+                aria-valuetext={activeText}
+                width={size.width}
+                height={size.height}
+                className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted cursor-pointer touch-manipulation"
+            >
+                {hasChartPath ? (
+                    <path fill="#ffffff"
+                        d={`M 0 ${size.height * 0.5} ${moves.map((entry, index) => {
+                            const xRelation = getMoveX(index, totalMoves)
+                            const yRelation = 1 - getMoveY(entry, index)
 
-                        const x = size.width * xRelation
-                        const y = size.height * yRelation
+                            const x = size.width * xRelation
+                            const y = size.height * yRelation
 
-                        return `L ${x} ${y}`
-                    }).join(" ")
-                        } L ${size.width} ${size.height} L 0 ${size.height}`}
-                />
-            ) : ''}
-            <line x1={0} y1={size.height / 2} x2={size.width} y2={size.height / 2} className="stroke-foregroundGrey opacity-75 stroke-2" />
-            { isNaN(hoveredMoveX) ? '' : <line x1={hoveredMoveX} y1={size.height} x2={hoveredMoveX} y2={0} className="stroke-foregroundGrey opacity-50 stroke-2" /> }
-            { isNaN(moveNumberX) ? '' : <line style={{display: !moveNumber ? 'none' : '', stroke: `var(--${strokeColor})`}} x1={moveNumberX} y1={size.height} x2={moveNumberX} y2={0} className="stroke-[4px]" /> }
-            { importantMoves.map((move, i) => {
-                if (!(move.color || (i === moveNumber && moveNumber))) return
+                            return `L ${x} ${y}`
+                        }).join(" ")
+                            } L ${size.width} ${size.height} L 0 ${size.height}`}
+                    />
+                ) : ''}
+                <line x1={0} y1={size.height / 2} x2={size.width} y2={size.height / 2} className="stroke-foregroundGrey opacity-75 stroke-2" />
+                { Number.isFinite(hoveredMoveX) ? <line x1={hoveredMoveX} y1={size.height} x2={hoveredMoveX} y2={0} className="stroke-foregroundGrey opacity-50 stroke-2" /> : '' }
+                { Number.isFinite(moveNumberX) ? <line style={{display: !moveNumber ? 'none' : '', stroke: `var(--${strokeColor})`}} x1={moveNumberX} y1={size.height} x2={moveNumberX} y2={0} className="stroke-[4px]" /> : '' }
+                { importantMoves.map((entry, i) => {
+                    if (!(entry.color || (i === moveNumber && moveNumber))) return
 
-                const xRelation = getMoveX(i, totalMoves)
-                const yRelation = 1 - getMoveY(move.move, i)
+                    const xRelation = getMoveX(i, totalMoves)
+                    const yRelation = 1 - getMoveY(entry.move, i)
 
-                const x = size.width * xRelation
-                const y = size.height * yRelation
+                    const x = size.width * xRelation
+                    const y = size.height * yRelation
 
-                if (!Number.isFinite(x) || !Number.isFinite(y)) return
+                    if (!Number.isFinite(x) || !Number.isFinite(y)) return
 
-                return <circle key={i} style={{fill: `var(--${move.color ?? strokeColor})`}} cx={x} cy={y} r={5} />
-            }) }
-        </svg>
+                    return <circle key={i} style={{fill: `var(--${entry.color ?? strokeColor})`}} cx={x} cy={y} r={5} />
+                }) }
+            </svg>
+            <div className="flex flex-row justify-between gap-2 text-[11px] text-foregroundGrey" style={{ width: size.width }}>
+                <span className="truncate">{showHoverLabel ? `${activeText}` : `${plyLabel(moveNumber, moves[moveNumber]?.san)}${moves[moveNumber]?.moveRating ? ` · ${getRatingLabel(moves[moveNumber].moveRating as moveRating)}` : ""}`}</span>
+                <span className="shrink-0">Click or tap · ← →</span>
+            </div>
+        </div>
     )
 }

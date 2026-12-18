@@ -16,6 +16,7 @@ import Moves from "./analysis/moves/moves"
 import getOverallGameComment from "./analysis/moves/overallGameComment"
 import SelectLichessOrgGame from "./analyze/selectLichessOrg"
 import SandboxPanel from "./analysis/sandboxBar"
+import RecentReviews from "./analyze/recentReviews"
 
 export type platform = "chessCom" | "lichessOrg"
 
@@ -43,6 +44,7 @@ export default function Menu() {
     const [returnedToNormalGame] = analyzeContext.returnedToNormalGame
     const [depth, setDepth] = analyzeContext.depth
     const [sandbox] = analyzeContext.sandbox
+    const [openingName] = analyzeContext.openingName
 
     const menuRef = useRef<HTMLDivElement>(null)
 
@@ -78,14 +80,9 @@ export default function Menu() {
     const { format } = data
 
     useEffect(() => {
-        if (pageState !== 'analyze') return
-        setTab('moves')
-    }, [moveNumber])
-
-    useEffect(() => {
         const playerNames = players.map(player => player.name) as [ string, string ]
-        setOverallGameComment(getOverallGameComment(playerNames, result))
-    }, [players, result])
+        setOverallGameComment(getOverallGameComment(playerNames, result, game, openingName))
+    }, [players, result, game, openingName])
 
     function stopSelecting() {
         setUsername({platform: 'chessCom', username: ''})
@@ -118,7 +115,7 @@ export default function Menu() {
             </menu>
             {pageState === 'analyze' || pageState === 'analyzeCustom' ? <div className="px-4"><SandboxPanel /></div> : ''}
             <div className="overflow-y-auto h-full flex flex-col">
-                {pageState === 'default' && tab === 'analyze' ? <Form setData={setData} selectGame={(username: string, platform: platform) => { setUsername({platform, username}) }} depth={[depth, setDepth]} selected={[selected, select]} /> : ''}
+                {pageState === 'default' && tab === 'analyze' ? <><Form setData={setData} selectGame={(username: string, platform: platform) => { setUsername({platform, username}) }} depth={[depth, setDepth]} selected={[selected, select]} /><RecentReviews /></> : ''}
                 {pageState === 'default' && tab === 'selectGame' && username.platform === "chessCom" && username.username ? <SelectChessComGame stopSelecting={stopSelecting} username={username.username} depth={depth} /> : ''}
                 {pageState === 'default' && tab === 'selectGame' && username.platform === "lichessOrg" && username.username ? <SelectLichessOrgGame stopSelecting={stopSelecting} username={username.username} depth={depth} /> : ''}
 
@@ -138,13 +135,14 @@ export default function Menu() {
                             setForward={setForward}
                             customLine={customLine}
                             returnedToNormalGame={returnedToNormalGame}
+                            showKeyMomentNav={false}
                         />
                     ) : (
                         <Moves container={menuRef.current as HTMLElement} moves={game} overallGameComment={overallGameComment} moveNumber={moveNumber} setMoveNumber={setMoveNumber} analyzingMove={analyzingMove} setAnimation={setAnimation} setForward={setForward} customLine={customLine} returnedToNormalGame={returnedToNormalGame} />
                     )
                 ) : ''}
 
-                {pageState === 'analyzeCustom' && tab === 'moves' ? <Moves container={menuRef.current as HTMLElement} moves={[game[0], ...customLine.moves]} overallGameComment={overallGameComment} moveNumber={customLine.moveNumber + 1} setMoveNumber={moveNumber => setCustomLine(prev => ({ ...prev, moveNumber: moveNumber - 1 }))} analyzingMove={analyzingMove} setAnimation={setAnimation} setForward={setForward} customLine={customLine} returnedToNormalGame={returnedToNormalGame} /> : ''}
+                {pageState === 'analyzeCustom' && tab === 'moves' ? <Moves container={menuRef.current as HTMLElement} moves={[game[0], ...customLine.moves]} overallGameComment={overallGameComment} moveNumber={customLine.moveNumber + 1} setMoveNumber={moveNumber => setCustomLine(prev => ({ ...prev, moveNumber: moveNumber - 1 }))} analyzingMove={analyzingMove} setAnimation={setAnimation} setForward={setForward} customLine={customLine} returnedToNormalGame={returnedToNormalGame} showKeyMomentNav={false} /> : ''}
             </div>
             {pageState === 'analyze' || pageState === 'analyzeCustom' ? (
                 <div className="flex-col gap-1 pb-1 items-center hidden vertical:flex">

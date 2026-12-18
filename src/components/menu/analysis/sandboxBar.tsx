@@ -26,8 +26,13 @@ export default function SandboxPanel() {
     const [game] = analyzeContext.game
     const [moveNumber] = analyzeContext.moveNumber
     const [players] = analyzeContext.players
+    const [retryMoment] = analyzeContext.retryMoment
+    const [, setCustomLine] = analyzeContext.customLine
+    const [, setReturnedToNormalGame] = analyzeContext.returnedToNormalGame
+    const [, setAnimation] = analyzeContext.animation
 
     const moves = customLine.moves
+    const attempt = moves[0]
 
     const current = customLine.moveNumber >= 0 ? customLine.moves[customLine.moveNumber] : game[moveNumber]
 
@@ -41,6 +46,12 @@ export default function SandboxPanel() {
     const turn = chess?.turn() ?? WHITE
     const sideName = players[turn === WHITE ? 0 : 1]?.name ?? "Side to move"
     const canSuggest = Boolean(chess) && !chess?.isGameOver()
+
+    function resetAttempt() {
+        setAnimation(false)
+        setReturnedToNormalGame(null)
+        setCustomLine({ moveNumber: -1, moves: [], arrows: {} })
+    }
 
     if (!sandbox) {
         return (
@@ -58,7 +69,7 @@ export default function SandboxPanel() {
         <div className="bg-backgroundBox rounded-borderRoundness px-3 py-2 w-full flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-                    <span className="text-[11px] uppercase tracking-wide font-extrabold text-highlightGreat">Sandbox</span>
+                    <span className={`text-[11px] uppercase tracking-wide font-extrabold ${retryMoment ? "text-highlightMistake" : "text-highlightGreat"}`}>{retryMoment ? "Retry a mistake" : "Sandbox"}</span>
                     <span className="text-xs text-foregroundGrey">
                         {moves.length} {moves.length === 1 ? "move" : "moves"} · {sideName} to move
                     </span>
@@ -70,6 +81,35 @@ export default function SandboxPanel() {
                     <button type="button" onClick={() => analyzeContext.sandboxActions.current.exit()} className={buttonClass(false)}>Exit sandbox</button>
                 </div>
             </div>
+
+            {retryMoment ? (
+                <div className="bg-backgroundBoxBox rounded-borderRoundness px-2.5 py-2 flex flex-col gap-1">
+                    <p className="text-xs font-bold text-foreground">
+                        Retry {retryMoment.moveLabel} ({retryMoment.label.toLowerCase()}). Find a better move.
+                    </p>
+                    {moves.length > 0 && attempt ? (
+                        attempt.moveRating ? (
+                            <div className="flex flex-col gap-1">
+                                <p className="text-xs text-foregroundGrey">
+                                    Your move: <span className="font-bold text-foreground">{attempt.san}</span> — {RATING_META[attempt.moveRating].label}
+                                </p>
+                                {retryMoment.bestMoveSan ? (
+                                    <p className="text-xs text-foregroundGrey">
+                                        {attempt.san === retryMoment.bestMoveSan ? "That is the best move." : <>Best move was <span className="font-bold text-foreground">{retryMoment.bestMoveSan}</span>.</>}
+                                    </p>
+                                ) : ""}
+                                <div>
+                                    <button type="button" onClick={resetAttempt} className={buttonClass(false)}>Try another move</button>
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="text-xs text-foregroundGrey">Rating your move…</p>
+                        )
+                    ) : (
+                        <p className="text-xs text-foregroundGrey">Make a move on the board to see its rating and the best move.</p>
+                    )}
+                </div>
+            ) : ""}
 
             {moves.length ? (
                 <ul className="flex flex-col gap-1 max-h-[92px] overflow-y-auto pr-1 text-xs">

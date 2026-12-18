@@ -9,6 +9,7 @@ export default function Loading(props: { format: string, analyzeController?: Abo
     const analyzeContext = useContext(AnalyzeContext)
 
     const [progress] = analyzeContext.progress
+    const [analysisStep] = analyzeContext.analysisStep
 
     const progressRef = useRef(progress)
     const ellipsisRef = useRef(ellipsis)
@@ -52,7 +53,12 @@ export default function Loading(props: { format: string, analyzeController?: Abo
                     <div className="w-36 flex flex-col items-center gap-4">
                         <Lens class="animate-[pulse_1.25s_cubic-bezier(0.4,_0,_0.6,_1)_infinite;] scale-x-[-1] fill-backgroundBoxBoxHighlighted" size={60} />
                         <span className="text-xl text-foreground font-bold">{format.toUpperCase()}</span>
-                        <span className="w-full">Analyzing Game{ellipsis}</span>
+                        <span className="w-full text-center">Analyzing Game{ellipsis}</span>
+                        {analysisStep.total > 0 ? (
+                            <span className="w-full text-center text-sm -mt-3">
+                                {analysisStep.current < 1 ? "Starting position" : `Move ${Math.min(analysisStep.current, analysisStep.total)} of ${analysisStep.total}`}
+                            </span>
+                        ) : ""}
                     </div>
                     <button onClick={cancel} className="hover:text-foreground transition-colors" type="button">Cancel</button>
                     <LoadingBar progress={progress} transitionTime={100} />
