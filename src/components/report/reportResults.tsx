@@ -1,4 +1,7 @@
+"use client"
+
 import Link from "next/link"
+import { useMemo, useState } from "react"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportGame, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
@@ -8,7 +11,30 @@ import MovePie from "./movePie"
 import ReportTrend from "./reportTrend"
 import FideEloChart from "./fideEloChart"
 import StrengthRadar from "./strengthRadar"
+import ReportMetrics from "./reportMetrics"
 import { capitalize, formatReportDate, formatReportWindow } from "./format"
+
+type ColorFilter = "all" | "w" | "b"
+type ResultFilter = "all" | "win" | "draw" | "loss"
+type SortOrder = "newest" | "oldest" | "accuracy" | "elo"
+
+function downloadFile(name: string, content: string, type: string) {
+    const blob = new Blob([content], { type })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+}
+
+function csvCell(value: string | number | boolean | null) {
+    if (value === null) return ""
+    const text = String(value)
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
 
 function resultLabel(result: "win" | "loss" | "draw") {
     switch (result) {
@@ -67,10 +93,68 @@ export default function ReportResults(props: {
     sliceLabel: string | null,
     depth: number,
     skipped: number,
+    skippedDetails?: { url: string, opponent: string, reason: string }[],
+    accountGames: number | null,
     onShowRange: () => void,
+    onRetrySkipped: () => void,
 }) {
-    const { summary, username, rangeLabel, sliceLabel, depth, skipped, onShowRange } = props
-    const { bestGame, record } = summary
+    const { summary, username, rangeLabel, sliceLabel, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
+    const { bestGame, worstGame, record } = summary
+    const [colorFilter, setColorFilter] = useState<ColorFilter>("all")
+    const [timeFilter, setTimeFilter] = useState("all")
+    const [resultFilter, setResultFilter] = useState<ResultFilter>("all")
+    const [sortBy, setSortBy] = useState<SortOrder>("newest")
+
+    const timeClassOptions = useMemo(() => {
+        return Array.from(new Set(summary.games.map(game => game.timeClass))).sort()
+    }, [summary.games])
+
+    const visibleGames = useMemo(() => {
+        const filtered = summary.games.filter(game => {
+            if (colorFilter !== "all" && game.color !== colorFilter) return false
+            if (timeFilter !== "all" && game.timeClass !== timeFilter) return false
+            if (resultFilter !== "all" && game.result !== resultFilter) return false
+            return true
+        })
+
+        return filtered.slice().sort((a, b) => {
+            if (sortBy === "oldest") return a.endTime - b.endTime
+            if (sortBy === "newest") return b.endTime - a.endTime
+            if (sortBy === "accuracy") return (b.accuracy ?? -1) - (a.accuracy ?? -1)
+            return (b.elo ?? -1) - (a.elo ?? -1)
+        })
+    }, [summary.games, colorFilter, timeFilter, resultFilter, sortBy])
+
+    function exportJson() {
+        downloadFile(`${username}-report.json`, JSON.stringify(summary.games, null, 2), "application/json")
+    }
+
+    function exportCsv() {
+        const header = ["Date", "Color", "Opponent", "OpponentRating", "PlayerRating", "Result", "TimeClass", "Rated", "Accuracy", "Elo", "RatedMoves", "Opening", "ACPL", "Mistakes", "Blunders", "Criticals", "BrilliantMoves", "WinningPosition", "LosingPosition"]
+        const rows = summary.games.map(game => [
+            formatReportDate(game.endTime),
+            game.color === "w" ? "White" : "Black",
+            game.opponent,
+            game.opponentRating,
+            game.playerRating,
+            game.result,
+            game.timeClass,
+            game.rated,
+            game.accuracy === null ? null : game.accuracy.toFixed(2),
+            game.elo,
+            game.ratedMoves,
+            game.openingName,
+            game.acpl === null ? null : game.acpl.toFixed(1),
+            game.mistakes,
+            game.blunders,
+            game.criticals,
+            game.brilliants.total,
+            game.reachedWinning,
+            game.reachedLosing,
+        ].map(csvCell).join(","))
+
+        downloadFile(`${username}-games.csv`, [header.map(csvCell).join(","), ...rows].join("\n"), "text/csv;charset=utf-8")
+    }
 
     // Send the exact span of the analyzed games to the puzzle builder, so its
     // sample comes from this report window instead of the newest games.
@@ -96,12 +180,27 @@ export default function ReportResults(props: {
                             ? `${sliceLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
                             : `${rangeLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} scanned`}
                         {` · depth ${depth}`}
+                        {` · ${summary.activity.activeDays} active ${summary.activity.activeDays === 1 ? "day" : "days"}`}
                     </p>
                 </div>
                 <div className="flex flex-row flex-wrap items-center gap-3">
                     {sliceLabel ? (
                         <button type="button" onClick={onShowRange} className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline">← Back to {rangeLabel}</button>
                     ) : ""}
+                    <button
+                        type="button"
+                        onClick={exportJson}
+                        className="h-9 px-3 flex items-center rounded-borderRoundness bg-backgroundBoxBox text-sm font-extrabold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
+                    >
+                        Export JSON
+                    </button>
+                    <button
+                        type="button"
+                        onClick={exportCsv}
+                        className="h-9 px-3 flex items-center rounded-borderRoundness bg-backgroundBoxBox text-sm font-extrabold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
+                    >
+                        Export CSV
+                    </button>
                     {windowStart ? (
                         <Link
                             href={puzzleHref}
@@ -115,11 +214,35 @@ export default function ReportResults(props: {
                 </div>
             </div>
 
-            <div className="grid grid-cols-2 vertical:grid-cols-4 gap-3">
+            <nav aria-label="Report sections" className="flex flex-row flex-wrap gap-1.5">
+                {[
+                    ["overview", "Overview"],
+                    ["phases", "Phases"],
+                    ["time-classes", "Time classes"],
+                    ["charts", "Charts"],
+                    ["patterns", "Move types"],
+                    ["metrics", "New metrics"],
+                    ["best-game", "Best and worst"],
+                    ["games", "Games"],
+                    ["methodology", "Methodology"],
+                ].map(([id, label]) => (
+                    <a
+                        key={id}
+                        href={`#${id}`}
+                        className="px-2.5 py-1 rounded-borderRoundness bg-backgroundBoxBox text-xs font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
+                    >
+                        {label}
+                    </a>
+                ))}
+            </nav>
+
+            <div id="overview" className="grid grid-cols-2 vertical:grid-cols-4 gap-3 scroll-mt-4">
                 <StatCard
                     label="Estimated playing Elo"
                     value={summary.estimatedElo ?? "—"}
-                    detail={summary.estimatedElo === null ? "Not enough ratable games" : `Median of ${summary.ratedGames} rated ${summary.ratedGames === 1 ? "game" : "games"}`}
+                    detail={summary.estimatedElo === null
+                        ? "Not enough ratable games"
+                        : `Median of ${summary.ratedGames} rated ${summary.ratedGames === 1 ? "game" : "games"}${summary.eloInterval ? ` · likely ${summary.eloInterval.low}–${summary.eloInterval.high}` : ""}${summary.ratedGames < 3 ? " · small sample" : ""}`}
                     highlight
                 />
                 <StatCard
@@ -139,7 +262,7 @@ export default function ReportResults(props: {
                 />
             </div>
 
-            <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+            <div id="phases" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 scroll-mt-4">
                 <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                     <h2 className="font-extrabold text-lg text-foreground">Phase ratings</h2>
                     <span className="text-xs text-foregroundGrey">Estimated Elo in each part of the game</span>
@@ -154,7 +277,10 @@ export default function ReportResults(props: {
                             <div key={phase.id} className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2 min-w-0">
                                 <div className="flex flex-row items-center justify-between gap-2">
                                     <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">{phase.label}</span>
-                                    {best ? <span className="text-[10px] uppercase tracking-wide font-extrabold text-backgroundBoxBoxHighlightedHover">Strongest</span> : ""}
+                                    <span className="flex flex-row items-center gap-2">
+                                        {entry.elo !== null && entry.games < 3 ? <span className="text-[10px] uppercase tracking-wide font-extrabold text-warning">Small sample</span> : ""}
+                                        {best ? <span className="text-[10px] uppercase tracking-wide font-extrabold text-backgroundBoxBoxHighlightedHover">Strongest</span> : ""}
+                                    </span>
                                 </div>
                                 <div className="flex flex-row items-baseline gap-1.5">
                                     <span className="text-3xl font-extrabold leading-none text-foreground">{entry.elo ?? "—"}</span>
@@ -201,7 +327,7 @@ export default function ReportResults(props: {
             </div>
 
             {summary.timeClasses.length ? (
-                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2">
+                <div id="time-classes" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2 scroll-mt-4">
                     <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                         <h2 className="font-extrabold text-lg text-foreground">Time classes</h2>
                         <span className="text-xs text-foregroundGrey">Accuracy and rating by game speed</span>
@@ -214,7 +340,7 @@ export default function ReportResults(props: {
                                     {entry.elo ?? "—"}{entry.elo !== null ? <span className="text-xs font-bold text-foregroundGrey"> Elo</span> : ""}
                                 </span>
                                 <span className="text-[11px] text-foregroundGrey truncate">
-                                    {entry.accuracy === null ? "—" : `${entry.accuracy.toFixed(1)}%`} · {entry.games} {entry.games === 1 ? "game" : "games"}
+                                    {entry.accuracy === null ? "—" : `${entry.accuracy.toFixed(1)}%`} · {entry.games} {entry.games === 1 ? "game" : "games"}{entry.games < 3 ? " · small sample" : ""}
                                 </span>
                             </div>
                         ))}
@@ -222,30 +348,35 @@ export default function ReportResults(props: {
                 </div>
             ) : ""}
 
-            <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
+            <div id="charts" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
                 <ReportTrend games={summary.trend} />
-                <FideEloChart games={summary.games} />
+                <FideEloChart games={summary.games} accountGames={accountGames} />
             </div>
 
-            <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
+            <div id="patterns" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
                 <MovePie counts={summary.moveCounts} games={summary.games.length} />
-                <StrengthRadar summary={summary} />
+                <StrengthRadar summary={summary} accountGames={accountGames} />
             </div>
 
-            <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
+            <section id="metrics" className="flex flex-col gap-3 scroll-mt-4">
+                <ReportMetrics summary={summary} />
+            </section>
+
+            <div id="best-game" className="grid grid-cols-1 vertical:grid-cols-3 gap-3 scroll-mt-4">
                 <div className="vertical:col-span-2 bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
                     <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
-                        <h2 className="font-extrabold text-lg text-foreground">Best game</h2>
-                        <span className="text-xs text-foregroundGrey">Highest quick-scan rating</span>
+                        <h2 className="font-extrabold text-lg text-foreground">Best and worst game</h2>
+                        <span className="text-xs text-foregroundGrey">By quick-scan rating</span>
                     </div>
                     {bestGame ? (
                         <div className="flex flex-row flex-wrap items-center gap-4">
                             <div title="Estimated game rating" className="text-4xl font-extrabold text-backgroundBoxBoxHighlightedHover leading-none">{bestGame.elo ?? "—"}</div>
                             <div className="flex-1 min-w-[180px] flex flex-col gap-1">
-                                <span className="font-bold text-foreground">vs {bestGame.opponent}{bestGame.opponentRating ? ` (${bestGame.opponentRating})` : ""}</span>
+                                <span className="font-bold text-foreground">Best · vs {bestGame.opponent}{bestGame.opponentRating ? ` (${bestGame.opponentRating})` : ""}</span>
                                 <span className="text-sm text-foregroundGrey">{formatReportDate(bestGame.endTime)} · {capitalize(bestGame.timeClass)} · {bestGame.color === "w" ? "White" : "Black"} · {resultLabel(bestGame.result)}</span>
                                 <span className="text-sm text-foregroundGrey">
                                     {accuracyText(bestGame.accuracy)} accuracy · {bestGame.ratedMoves} rated moves
+                                    {bestGame.acpl !== null ? ` · ${bestGame.acpl.toFixed(0)} ACPL` : ""}
                                     {bestGame.brilliants.total ? ` · ${bestGame.brilliants.total} brilliant${bestGame.brilliants.total === 1 ? "" : "s"}` : ""}
                                 </span>
                             </div>
@@ -254,6 +385,20 @@ export default function ReportResults(props: {
                     ) : (
                         <p className="text-sm text-foregroundGrey">No game in this range had enough moves to rate.</p>
                     )}
+                    {bestGame && worstGame && worstGame.url !== bestGame.url ? (
+                        <div className="flex flex-row flex-wrap items-center gap-4 border-t border-neutral-700 pt-3">
+                            <div title="Lowest estimated game rating" className="text-3xl font-extrabold text-lossRed leading-none">{worstGame.elo ?? "—"}</div>
+                            <div className="flex-1 min-w-[180px] flex flex-col gap-1">
+                                <span className="font-bold text-foreground">Worst · vs {worstGame.opponent}{worstGame.opponentRating ? ` (${worstGame.opponentRating})` : ""}</span>
+                                <span className="text-sm text-foregroundGrey">{formatReportDate(worstGame.endTime)} · {capitalize(worstGame.timeClass)} · {worstGame.color === "w" ? "White" : "Black"} · {resultLabel(worstGame.result)}</span>
+                                <span className="text-sm text-foregroundGrey">
+                                    {accuracyText(worstGame.accuracy)} accuracy · {worstGame.ratedMoves} rated moves
+                                    {worstGame.acpl !== null ? ` · ${worstGame.acpl.toFixed(0)} ACPL` : ""}
+                                </span>
+                            </div>
+                            <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" href={worstGame.url} target="_blank" rel="noreferrer">View game ↗</a>
+                        </div>
+                    ) : ""}
                 </div>
 
                 <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
@@ -282,11 +427,68 @@ export default function ReportResults(props: {
                 </div>
             </div>
 
-            <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2">
+            <div id="games" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2 scroll-mt-4">
                 <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                     <h2 className="font-extrabold text-lg text-foreground">Scanned games</h2>
-                    <span className="text-xs text-foregroundGrey">Newest first</span>
+                    <span className="text-xs text-foregroundGrey">{visibleGames.length} of {summary.games.length} games shown</span>
                 </div>
+
+                <div className="flex flex-row flex-wrap items-center gap-2 text-xs">
+                    <label className="flex flex-row items-center gap-1.5 text-foregroundGrey">
+                        Color
+                        <select
+                            aria-label="Filter by color"
+                            value={colorFilter}
+                            onChange={event => setColorFilter(event.currentTarget.value as ColorFilter)}
+                            className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 font-bold text-foreground outline-none"
+                        >
+                            <option value="all">All</option>
+                            <option value="w">White</option>
+                            <option value="b">Black</option>
+                        </select>
+                    </label>
+                    <label className="flex flex-row items-center gap-1.5 text-foregroundGrey">
+                        Time
+                        <select
+                            aria-label="Filter by time class"
+                            value={timeFilter}
+                            onChange={event => setTimeFilter(event.currentTarget.value)}
+                            className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 font-bold text-foreground outline-none"
+                        >
+                            <option value="all">All</option>
+                            {timeClassOptions.map(option => <option key={option} value={option}>{capitalize(option)}</option>)}
+                        </select>
+                    </label>
+                    <label className="flex flex-row items-center gap-1.5 text-foregroundGrey">
+                        Result
+                        <select
+                            aria-label="Filter by result"
+                            value={resultFilter}
+                            onChange={event => setResultFilter(event.currentTarget.value as ResultFilter)}
+                            className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 font-bold text-foreground outline-none"
+                        >
+                            <option value="all">All</option>
+                            <option value="win">Win</option>
+                            <option value="draw">Draw</option>
+                            <option value="loss">Loss</option>
+                        </select>
+                    </label>
+                    <label className="flex flex-row items-center gap-1.5 text-foregroundGrey">
+                        Sort
+                        <select
+                            aria-label="Sort games"
+                            value={sortBy}
+                            onChange={event => setSortBy(event.currentTarget.value as SortOrder)}
+                            className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 font-bold text-foreground outline-none"
+                        >
+                            <option value="newest">Newest</option>
+                            <option value="oldest">Oldest</option>
+                            <option value="accuracy">Accuracy</option>
+                            <option value="elo">Rating</option>
+                        </select>
+                    </label>
+                </div>
+
                 <div className="max-h-[430px] overflow-auto rounded-borderRoundness">
                     <table className="w-full text-sm border-collapse">
                         <thead className="sticky top-0 bg-backgroundBoxDarker z-10">
@@ -301,33 +503,65 @@ export default function ReportResults(props: {
                             </tr>
                         </thead>
                         <tbody>
-                            {summary.games.map(game => (
+                            {visibleGames.map(game => (
                                 <tr key={game.url} className="border-t border-neutral-700 hover:bg-backgroundBoxHover transition-colors">
                                     <td className="py-2 pl-3 pr-2 whitespace-nowrap text-foregroundGrey">{formatReportDate(game.endTime)}</td>
-                                    <td className="py-2 px-2 min-w-[140px]">
+                                    <td className="py-2 px-2 min-w-[160px]">
                                         <a className="flex flex-row items-center gap-2 font-bold hover:text-foregroundHighlighted" href={game.url} target="_blank" rel="noreferrer" title={`Open ${game.opponent}'s game on Chess.com`}>
                                             <span className={`h-3 w-3 min-w-[12px] rounded-borderRoundness ${game.color === "w" ? "bg-evaluationBarWhite" : "bg-evaluationBarBlack border border-neutral-500"}`} />
                                             <span className="truncate max-w-[180px]">{game.opponent}</span>
                                         </a>
+                                        <span className="block pl-5 text-[11px] text-foregroundGrey truncate max-w-[190px]" title={game.openingName ?? undefined}>{game.openingName ?? "Opening not named"}</span>
                                     </td>
                                     <td className="py-2 px-2">
                                         <span className={`inline-block px-2 py-0.5 rounded-borderRoundness text-xs font-extrabold ${resultClass(game.result)}`}>{resultLabel(game.result)}</span>
                                     </td>
                                     <td className="py-2 px-2 text-right font-bold whitespace-nowrap text-foregroundGrey" title={phaseTooltip(game)}>{phaseAccuracy(game)}</td>
-                                    <td className="py-2 px-2 text-right font-bold" title={`${game.ratedMoves} rated moves`}>{accuracyText(game.accuracy)}</td>
+                                    <td className="py-2 px-2 text-right font-bold" title={`${game.ratedMoves} rated moves${game.acpl !== null ? ` · ${game.acpl.toFixed(0)} ACPL` : ""}`}>{accuracyText(game.accuracy)}</td>
                                     <td className="py-2 px-2 text-right font-bold">{game.elo ?? "—"}</td>
                                     <td className={`py-2 pl-2 pr-3 text-right font-bold ${game.brilliants.total ? "text-highlightGenius" : "text-foregroundGrey"}`}>{game.brilliants.total || "—"}</td>
                                 </tr>
                             ))}
+                            {!visibleGames.length ? (
+                                <tr>
+                                    <td colSpan={7} className="py-4 px-3 text-center text-sm text-foregroundGrey">No games match these filters.</td>
+                                </tr>
+                            ) : ""}
                         </tbody>
                     </table>
                 </div>
             </div>
 
-            <RatingMethodology username={username} />
+            <div id="methodology" className="scroll-mt-4">
+                <RatingMethodology username={username} />
+            </div>
 
             {skipped > 0 ? (
-                <p className="text-xs text-foregroundGrey">{skipped} {skipped === 1 ? "game was" : "games were"} skipped because the game could not be read.</p>
+                <div className="bg-backgroundBox rounded-borderRoundness p-3 flex flex-col gap-2">
+                    <div className="flex flex-row flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-foregroundGrey">
+                            {skipped} {skipped === 1 ? "game was" : "games were"} skipped because the game could not be read. Saved games will not be scanned again.
+                        </p>
+                        <button
+                            type="button"
+                            onClick={onRetrySkipped}
+                            className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-xs font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
+                        >
+                            Retry skipped games
+                        </button>
+                    </div>
+                    {skippedDetails?.length ? (
+                        <ul className="text-xs text-foregroundGrey flex flex-col gap-1">
+                            {skippedDetails.slice(0, 5).map(game => (
+                                <li key={game.url} className="flex flex-row flex-wrap gap-x-2">
+                                    <a className="font-bold text-backgroundBoxBoxHighlightedHover hover:underline" href={game.url} target="_blank" rel="noreferrer">vs {game.opponent} ↗</a>
+                                    <span>{game.reason}</span>
+                                </li>
+                            ))}
+                            {skippedDetails.length > 5 ? <li>and {skippedDetails.length - 5} more.</li> : ""}
+                        </ul>
+                    ) : ""}
+                </div>
             ) : ""}
         </div>
     )

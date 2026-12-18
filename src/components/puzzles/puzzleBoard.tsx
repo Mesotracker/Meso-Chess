@@ -18,8 +18,9 @@ export default function PuzzleBoard(props: {
     side: Color,
     solutionSan: string,
     note: string,
+    onSolved?: () => void,
 }) {
-    const { fen, side, solutionSan, note } = props
+    const { fen, side, solutionSan, note, onSolved } = props
 
     const [position, setPosition] = useState(() => new Chess(fen))
     const [selected, setSelected] = useState<Square | null>(null)
@@ -88,6 +89,7 @@ export default function PuzzleBoard(props: {
 
         if (correct) {
             setStatus("solved")
+            onSolved?.()
             return
         }
 

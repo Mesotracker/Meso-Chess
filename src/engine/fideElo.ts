@@ -70,7 +70,9 @@ export function fideKFactor(gamesPlayed: number, rating: number) {
 // Replays the player's rated games from oldest to newest as a FIDE-style
 // rating list. The first rated game's Chess.com rating is the starting point,
 // and every win, draw and loss moves the rating against the opponent's rating.
-export function buildFideEloHistory(games: ReportGame[]): FideEloHistory {
+// priorGamesPlayed is the number of rated games before this range, so the
+// K-factor stays the same when the report range changes.
+export function buildFideEloHistory(games: ReportGame[], priorGamesPlayed = 0): FideEloHistory {
     const rated = games
         .filter(game => game.rated && game.opponentRating > 0)
         .sort((a, b) => a.endTime - b.endTime || a.url.localeCompare(b.url))
@@ -86,7 +88,7 @@ export function buildFideEloHistory(games: ReportGame[]): FideEloHistory {
         const ratingBefore = rating
         const expected = fideExpectedScore(ratingBefore, game.opponentRating)
         const score = game.result === "win" ? 1 : game.result === "draw" ? 0.5 : 0
-        const kFactor = fideKFactor(history.length, ratingBefore)
+        const kFactor = fideKFactor(Math.max(0, priorGamesPlayed) + history.length, ratingBefore)
         rating = Math.max(FIDE_MIN_RATING, ratingBefore + kFactor * (score - expected))
 
         history.push({

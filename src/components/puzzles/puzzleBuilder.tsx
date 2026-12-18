@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import DepthPicker from "@/components/depth/depthPicker"
-import { formatReportDate, formatReportWindow } from "@/components/report/format"
+import { capitalize, formatReportDate, formatReportWindow } from "@/components/report/format"
 import RatingSVG from "@/components/svg/rating"
 import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
 import {
@@ -14,7 +14,7 @@ import {
     toReportGamePreview,
 } from "@/engine/playerReport"
 import type { ReportGamePreview } from "@/engine/playerReport"
-import { analyzeGamePuzzles, getPuzzleLabel, isCheckmatePuzzle, isMissedPuzzle } from "@/engine/puzzleSet"
+import { analyzeGamePuzzles, getCachedPuzzles, getPuzzleLabel, isCheckmatePuzzle, isMissedPuzzle, saveCachedPuzzles } from "@/engine/puzzleSet"
 import type { Puzzle } from "@/engine/puzzleSet"
 import { prepareStockfish } from "@/engine/stockfish"
 import { getAproxMemory } from "@/engine/wasmChecks"
@@ -26,7 +26,7 @@ const MAX_PUZZLES_PER_GAME = 6
 const ENGINE_TIMEOUT = 30000
 
 type BuildStatus = "idle" | "fetching" | "starting" | "scanning" | "done" | "empty"
-type PuzzleFilter = "all" | "found" | "missed" | "great" | "brilliant" | "checkmate"
+type PuzzleFilter = "all" | "found" | "missed" | "great" | "brilliant" | "checkmate" | "unsolved"
 
 const FILTERS: { id: PuzzleFilter, label: string }[] = [
     { id: "all", label: "All" },
@@ -35,7 +35,33 @@ const FILTERS: { id: PuzzleFilter, label: string }[] = [
     { id: "great", label: "Great" },
     { id: "brilliant", label: "Brilliant" },
     { id: "checkmate", label: "Checkmates" },
+    { id: "unsolved", label: "Unsolved" },
 ]
+
+const SOLVED_KEY = "puzzleSolvedIds"
+
+function loadSolved(): Record<string, boolean> {
+    try {
+        const raw = localStorage.getItem(SOLVED_KEY)
+        if (!raw) return {}
+        const value = JSON.parse(raw) as Record<string, unknown>
+        const result: Record<string, boolean> = {}
+        for (const [id, solved] of Object.entries(value)) {
+            if (solved) result[id] = true
+        }
+        return result
+    } catch {
+        return {}
+    }
+}
+
+function saveSolved(solved: Record<string, boolean>) {
+    try {
+        localStorage.setItem(SOLVED_KEY, JSON.stringify(solved))
+    } catch {
+        // Progress still lives in memory if storage is full.
+    }
+}
 
 interface CurrentGame {
     index: number,
@@ -101,13 +127,14 @@ function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
     })
 }
 
-function matchesFilter(puzzle: Puzzle, filter: PuzzleFilter) {
+function matchesFilter(puzzle: Puzzle, filter: PuzzleFilter, solved: Record<string, boolean>) {
     switch (filter) {
         case "found": return !isMissedPuzzle(puzzle.kind)
         case "missed": return isMissedPuzzle(puzzle.kind)
         case "great": return puzzle.kind === "great" || puzzle.kind === "missedGreat"
         case "brilliant": return puzzle.kind === "brilliant" || puzzle.kind === "missedBrilliant"
         case "checkmate": return isCheckmatePuzzle(puzzle.kind)
+        case "unsolved": return !solved[puzzle.id]
         default: return true
     }
 }
@@ -139,15 +166,25 @@ export default function PuzzleBuilder() {
     const [resultWindowTotal, setResultWindowTotal] = useState(0)
     const [error, setError] = useState<string | null>(null)
     const [filter, setFilter] = useState<PuzzleFilter>("all")
+    const [sideFilter, setSideFilter] = useState<"all" | "w" | "b">("all")
+    const [timeFilter, setTimeFilter] = useState("all")
     const [activeIndex, setActiveIndex] = useState(0)
+    const [solved, setSolved] = useState<Record<string, boolean>>({})
+    const [savedGames, setSavedGames] = useState(0)
 
     const abortRef = useRef<AbortController | null>(null)
     const workerRef = useRef<Worker | null>(null)
 
     const running = status === "fetching" || status === "starting" || status === "scanning"
-    const filtered = useMemo(() => puzzles.filter(puzzle => matchesFilter(puzzle, filter)), [puzzles, filter])
+    const timeClassOptions = useMemo(() => Array.from(new Set(puzzles.map(puzzle => puzzle.timeClass))).sort(), [puzzles])
+    const filtered = useMemo(() => puzzles.filter(puzzle => {
+        if (sideFilter !== "all" && puzzle.side !== sideFilter) return false
+        if (timeFilter !== "all" && puzzle.timeClass !== timeFilter) return false
+        return matchesFilter(puzzle, filter, solved)
+    }), [puzzles, filter, sideFilter, timeFilter, solved])
     const safeIndex = filtered.length ? Math.min(activeIndex, filtered.length - 1) : 0
     const activePuzzle = filtered[safeIndex] ?? null
+    const solvedCount = puzzles.filter(puzzle => solved[puzzle.id]).length
 
     const counts = useMemo(() => ({
         great: puzzles.filter(puzzle => puzzle.kind === "great" || puzzle.kind === "missedGreat").length,
@@ -162,6 +199,8 @@ export default function PuzzleBuilder() {
 
         const savedDepth = Number(localStorage.getItem("puzzleDepth"))
         if (DEPTH_LEVELS.some(level => level.depth === savedDepth)) setDepth(savedDepth)
+
+        setSolved(loadSolved())
     }, [])
 
     useEffect(() => {
@@ -192,6 +231,39 @@ export default function PuzzleBuilder() {
         setActiveIndex(0)
     }
 
+    function markSolved(id: string) {
+        setSolved(previous => {
+            if (previous[id]) return previous
+            const next = { ...previous, [id]: true }
+            saveSolved(next)
+            return next
+        })
+    }
+
+    function reviewMissedAgain() {
+        setSolved(previous => {
+            const next = { ...previous }
+            for (const puzzle of puzzles) {
+                if (isMissedPuzzle(puzzle.kind)) delete next[puzzle.id]
+            }
+            saveSolved(next)
+            return next
+        })
+        setFilter("missed")
+        setSideFilter("all")
+        setTimeFilter("all")
+        setActiveIndex(0)
+    }
+
+    function resetProgress() {
+        setSolved({})
+        try {
+            localStorage.removeItem(SOLVED_KEY)
+        } catch {
+            // Nothing to clear if storage is unavailable.
+        }
+    }
+
     const buildSet = useCallback(async (player: string, scanDepth: number, reportWindow: PuzzleWindow | null) => {
         if (abortRef.current) return
 
@@ -202,7 +274,10 @@ export default function PuzzleBuilder() {
         setProgress(0)
         setCurrentGame(null)
         setFilter("all")
+        setSideFilter("all")
+        setTimeFilter("all")
         setActiveIndex(0)
+        setSavedGames(0)
         setResultUsername(player)
         setResultDepth(scanDepth)
         setResultWindow(reportWindow)
@@ -217,6 +292,7 @@ export default function PuzzleBuilder() {
         let worker: Worker | null = null
         let skipped = 0
         let scanned = 0
+        let savedCount = 0
 
         try {
             let recent: ReportGamePreview[]
@@ -245,20 +321,28 @@ export default function PuzzleBuilder() {
 
             localStorage.setItem("reportUsername", player)
 
-            setStatus("starting")
-            setMessage("Loading the analysis engine…")
-
-            worker = createReportEngine()
-            workerRef.current = worker
-
-            const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
-            await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
-
-            if (controller.signal.aborted) throw new ReportError("Puzzle build cancelled.")
-
-            const openings = await fetchReportOpenings(controller.signal)
+            let openings: Awaited<ReturnType<typeof fetchReportOpenings>> | null = null
             const collected: Puzzle[] = []
             const seen = new Set<string>()
+
+            async function ensureEngine() {
+                if (worker) return
+
+                setStatus("starting")
+                setMessage("Loading the analysis engine…")
+
+                worker = createReportEngine()
+                workerRef.current = worker
+
+                const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
+                await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
+
+                if (controller.signal.aborted) throw new ReportError("Puzzle build cancelled.")
+
+                openings = await fetchReportOpenings(controller.signal)
+                setStatus("scanning")
+                setMessage("Scanning games for puzzles…")
+            }
 
             setStatus("scanning")
             setMessage("Scanning games for puzzles…")
@@ -277,17 +361,37 @@ export default function PuzzleBuilder() {
                 })
 
                 try {
-                    const found = await analyzeGamePuzzles(
-                        worker,
-                        game,
-                        player,
-                        scanDepth,
-                        openings,
-                        controller.signal,
-                        gameProgress => {
-                            setProgress(Math.min(99, ((index + Math.min(gameProgress, 100) / 100) / recent.length) * 100))
-                        }
-                    )
+                    const cached = await getCachedPuzzles(game.url, scanDepth)
+                    if (controller.signal.aborted) throw new ReportError("Puzzle build cancelled.")
+
+                    let found: Puzzle[]
+
+                    if (cached) {
+                        found = cached
+                        savedCount++
+                        setSavedGames(savedCount)
+                        setProgress(Math.min(99, ((index + 1) / recent.length) * 100))
+                    } else {
+                        await ensureEngine()
+
+                        const engine = worker as Worker | null
+                        const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
+                        if (!engine || !book) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
+
+                        found = await analyzeGamePuzzles(
+                            engine,
+                            game,
+                            player,
+                            scanDepth,
+                            book,
+                            controller.signal,
+                            gameProgress => {
+                                setProgress(Math.min(99, ((index + Math.min(gameProgress, 100) / 100) / recent.length) * 100))
+                            }
+                        )
+
+                        void saveCachedPuzzles(game.url, scanDepth, found)
+                    }
 
                     scanned++
 
@@ -338,12 +442,13 @@ export default function PuzzleBuilder() {
             abortRef.current = null
             workerRef.current = null
 
-            if (worker) {
+            const activeWorker = worker as Worker | null
+            if (activeWorker) {
                 try {
-                    worker.postMessage("quit")
+                    activeWorker.postMessage("quit")
                 } catch { }
 
-                worker.terminate()
+                activeWorker.terminate()
             }
         }
     }, [])
@@ -493,7 +598,7 @@ export default function PuzzleBuilder() {
 
                     <div className="flex flex-row flex-wrap justify-between items-center gap-2">
                         <span className="min-w-0 truncate text-xs text-foregroundGrey">
-                            {currentGame ? `${currentGame.label} · ${formatReportDate(currentGame.endTime)} · ${puzzles.length} puzzles so far` : "This can take a few minutes."}
+                            {currentGame ? `${currentGame.label} · ${formatReportDate(currentGame.endTime)} · ${puzzles.length} puzzles so far${savedGames ? ` · ${savedGames} ${savedGames === 1 ? "game" : "games"} from saved analysis` : ""}` : "This can take a few minutes."}
                         </span>
                         <button type="button" onClick={cancelBuild} className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-sm font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors">
                             Cancel
@@ -520,7 +625,7 @@ export default function PuzzleBuilder() {
                             <div className="min-w-0">
                                 <h2 className="text-2xl font-extrabold text-foreground break-words">Puzzle set for {resultUsername}</h2>
                                 <p className="text-sm text-foregroundGrey">
-                                    {puzzles.length} {puzzles.length === 1 ? "puzzle" : "puzzles"} · depth {resultDepth}
+                                    {puzzles.length} {puzzles.length === 1 ? "puzzle" : "puzzles"} · depth {resultDepth} · {solvedCount} solved
                                     {resultWindow
                                         ? ` · ${scannedGames} ${scannedGames === 1 ? "game" : "games"} scanned · window ${resultWindow.label} (${resultWindowTotal} ${resultWindowTotal === 1 ? "game" : "games"})`
                                         : ` · ${scannedGames} ${scannedGames === 1 ? "game" : "games"} scanned`}
@@ -558,6 +663,51 @@ export default function PuzzleBuilder() {
                             })}
                         </div>
 
+                        <div className="flex flex-row flex-wrap items-center gap-2 text-xs">
+                            <label className="flex flex-row items-center gap-1.5 text-foregroundGrey">
+                                Color
+                                <select
+                                    aria-label="Filter puzzles by color"
+                                    value={sideFilter}
+                                    onChange={event => { setSideFilter(event.currentTarget.value as "all" | "w" | "b"); setActiveIndex(0) }}
+                                    className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 font-bold text-foreground outline-none"
+                                >
+                                    <option value="all">All</option>
+                                    <option value="w">White</option>
+                                    <option value="b">Black</option>
+                                </select>
+                            </label>
+                            <label className="flex flex-row items-center gap-1.5 text-foregroundGrey">
+                                Time
+                                <select
+                                    aria-label="Filter puzzles by time class"
+                                    value={timeFilter}
+                                    onChange={event => { setTimeFilter(event.currentTarget.value); setActiveIndex(0) }}
+                                    className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 font-bold text-foreground outline-none"
+                                >
+                                    <option value="all">All</option>
+                                    {timeClassOptions.map(option => <option key={option} value={option}>{capitalize(option)}</option>)}
+                                </select>
+                            </label>
+                            <button
+                                type="button"
+                                onClick={reviewMissedAgain}
+                                disabled={!counts.missed}
+                                className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-xs font-bold text-highlightTerminalBrilliant hover:bg-backgroundBoxBoxHover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                Review missed again
+                            </button>
+                            <button
+                                type="button"
+                                onClick={resetProgress}
+                                disabled={!solvedCount}
+                                className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-xs font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                Reset progress
+                            </button>
+                            <span className="text-foregroundGrey">{solvedCount} of {puzzles.length} solved</span>
+                        </div>
+
                         {activePuzzle ? (
                             <div className="grid grid-cols-1 vertical:grid-cols-2 gap-4">
                                 <div className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex justify-center">
@@ -567,6 +717,7 @@ export default function PuzzleBuilder() {
                                         side={activePuzzle.side}
                                         solutionSan={activePuzzle.solutionSan}
                                         note={activePuzzle.comment}
+                                        onSolved={() => markSolved(activePuzzle.id)}
                                     />
                                 </div>
 
@@ -580,7 +731,8 @@ export default function PuzzleBuilder() {
                                                 Puzzle {safeIndex + 1} of {filtered.length}
                                             </h3>
                                             <p className="text-sm text-foregroundGrey">
-                                                {activePuzzle.side === "w" ? "White" : "Black"} to move · Move {activePuzzle.moveNumber} · from a {activePuzzle.gameResult}
+                                                {activePuzzle.side === "w" ? "White" : "Black"} to move · Move {activePuzzle.moveNumber} · {capitalize(activePuzzle.timeClass)} · from a {activePuzzle.gameResult}
+                                                {solved[activePuzzle.id] ? <span className="font-bold text-winGreen"> · solved</span> : ""}
                                             </p>
                                         </div>
                                         <RatingSVG rating={activePuzzle.rating} size={36} />
@@ -635,7 +787,7 @@ export default function PuzzleBuilder() {
                                     <span className={isMissedPuzzle(puzzle.kind) ? "text-highlightTerminalBrilliant" : puzzle.kind === "great" ? "text-highlightGreat" : "text-highlightGenius"}>
                                         {getPuzzleLabel(puzzle.kind)}
                                     </span>{" "}
-                                    <span className="text-foregroundGrey">· move {puzzle.moveNumber}</span>
+                                    <span className="text-foregroundGrey">· move {puzzle.moveNumber}{solved[puzzle.id] ? " · solved" : ""}</span>
                                 </button>
                             ))}
                         </div>

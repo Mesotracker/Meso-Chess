@@ -3,15 +3,16 @@ import { players } from "@/context/analyze";
 import RatingCount from "./ratingCount";
 import PlayersAccuracy from "./playersAccuracy";
 import GameRating from "./gameRating";
-import { move } from "@/engine/stockfish";
+import type { move, result } from "@/engine/stockfish";
 import { getAccuracyModel, parsePlayerRating } from "@/engine/accuracy";
+import AccuracyDetails from "./accuracyDetails";
 import GameChart from "../gameChart";
 import AccuracyChart from "./accuracyChart";
 import RatingMethodology from "@/components/report/ratingMethodology";
 import { reduceSummary } from "../../../../../tailwind.config";
 
-export default function Summary(props: { moves: move[], container: HTMLElement, players: players, moveNumber: number, setMoveNumber: (moveNumber: number) => void, setAnimation: (animation: boolean) => void, setForward: (forward: boolean) => void }) {
-    const { moves, container, players, moveNumber, setMoveNumber, setAnimation, setForward } = props
+export default function Summary(props: { moves: move[], container: HTMLElement, players: players, result: result, moveNumber: number, setMoveNumber: (moveNumber: number) => void, setAnimation: (animation: boolean) => void, setForward: (forward: boolean) => void }) {
+    const { moves, container, players, result, moveNumber, setMoveNumber, setAnimation, setForward } = props
 
     const [reducedSummary, setReducedSummary] = useState(false)
 
@@ -40,6 +41,17 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
             <GameChart setMoveNumber={setMoveNumber} moves={moves} container={container} moveNumber={moveNumber} setAnimation={setAnimation} setForward={setForward} />
             <AccuracyChart series={accuracyModel.series} />
             <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} players={players} events={accuracyModel.events} opponentRatings={opponentRatings} />
+            <AccuracyDetails
+                model={accuracyModel}
+                players={players}
+                moves={moves}
+                result={result}
+                onJumpToMove={index => {
+                    setAnimation(false);
+                    setForward(true);
+                    setMoveNumber(index);
+                }}
+            />
             <hr className="border-neutral-600 w-[85%]" />
             <RatingCount moves={moves} />
             <hr className="border-neutral-600 w-[85%]" />

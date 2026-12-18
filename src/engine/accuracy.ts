@@ -30,6 +30,15 @@ export interface phaseEventCounts {
     endgame: { w: ratingEventCounts, b: ratingEventCounts },
 }
 
+export type accuracyStateId = "ahead" | "equal" | "behind"
+
+export interface AccuracyStateBucket {
+    accuracy: number | null,
+    moves: number,
+}
+
+export type accuracyStateSummary = Record<accuracyStateId, AccuracyStateBucket>
+
 export interface AccuracyModel {
     total: { w: number, b: number },
     phases: accuracyPhases,
@@ -37,6 +46,8 @@ export interface AccuracyModel {
     series: { w: AccuracyPoint[], b: AccuracyPoint[] },
     rated: { w: number, b: number },
     events: { w: ratingEventCounts, b: ratingEventCounts },
+    acpl: { w: number | null, b: number | null },
+    state: { w: accuracyStateSummary, b: accuracyStateSummary },
 }
 
 export const MIN_RATED_MOVES = 3
@@ -150,6 +161,28 @@ function mateForMover(move: AccuracyMove, mover: 'w' | 'b') {
     return mover === 'w' ? move.mateInWhite : -move.mateInWhite
 }
 
+// Evaluation in pawns from the mover's point of view. Mate is treated as a
+// ten-pawn advantage so it can be compared with normal evaluations.
+function evalPawnsForMover(move: AccuracyMove, mover: 'w' | 'b') {
+    if (move.mateInWhite !== undefined && move.mateInWhite !== null) {
+        if (move.mateInWhite === 0) return null
+        const winningForWhite = move.mateInWhite > 0
+        return winningForWhite === (mover === 'w') ? 10 : -10
+    }
+
+    if (move.whiteEval === undefined || move.whiteEval === null) return null
+
+    return mover === 'w' ? move.whiteEval : -move.whiteEval
+}
+
+function emptyStateSummary(): accuracyStateSummary {
+    return {
+        ahead: { accuracy: null, moves: 0 },
+        equal: { accuracy: null, moves: 0 },
+        behind: { accuracy: null, moves: 0 },
+    }
+}
+
 export function getMoveAccuracy(previousMove: AccuracyMove, currentMove: AccuracyMove) {
     if (!currentMove.moveRating || currentMove.moveRating === 'book' || currentMove.moveRating === 'forced') return null
 
@@ -246,6 +279,20 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
     const events: { w: ratingEventCounts, b: ratingEventCounts } = { w: {}, b: {} }
     const phases = emptyPhases()
     const phaseEvents = emptyPhaseEvents()
+    const acplTotals = { w: 0, b: 0 }
+    const acplCounts = { w: 0, b: 0 }
+    const stateSums: { w: Record<accuracyStateId, number>, b: Record<accuracyStateId, number> } = {
+        w: { ahead: 0, equal: 0, behind: 0 },
+        b: { ahead: 0, equal: 0, behind: 0 },
+    }
+    const stateWeights: { w: Record<accuracyStateId, number>, b: Record<accuracyStateId, number> } = {
+        w: { ahead: 0, equal: 0, behind: 0 },
+        b: { ahead: 0, equal: 0, behind: 0 },
+    }
+    const stateMoves: { w: Record<accuracyStateId, number>, b: Record<accuracyStateId, number> } = {
+        w: { ahead: 0, equal: 0, behind: 0 },
+        b: { ahead: 0, equal: 0, behind: 0 },
+    }
 
     let currentPhase: 'opening' | 'middlegame' | 'endgame' = 'opening'
 
@@ -263,6 +310,21 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
         points[mover].push({ moveNumber: i, accuracy })
         weighted[mover].value += accuracy * weight
         weighted[mover].weight += weight
+
+        const beforePawns = evalPawnsForMover(previousMove, mover)
+        const afterPawns = evalPawnsForMover(currentMove, mover)
+        if (beforePawns !== null && afterPawns !== null) {
+            acplTotals[mover] += Math.min(1000, Math.max(0, beforePawns - afterPawns) * 100)
+            acplCounts[mover] += 1
+        }
+
+        const moverChance = winProbabilityForMover(previousMove, mover)
+        if (moverChance !== null) {
+            const stateId: accuracyStateId = moverChance > 0.65 ? "ahead" : moverChance < 0.35 ? "behind" : "equal"
+            stateSums[mover][stateId] += accuracy * weight
+            stateWeights[mover][stateId] += weight
+            stateMoves[mover][stateId] += 1
+        }
 
         const moveRating = currentMove.moveRating
         if (moveRating) {
@@ -292,6 +354,19 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
         b: weighted.b.weight ? weighted.b.value / weighted.b.weight : 0,
     }
 
+    function summarizeState(color: 'w' | 'b'): accuracyStateSummary {
+        const result = emptyStateSummary()
+
+        for (const id of ["ahead", "equal", "behind"] as const) {
+            result[id] = {
+                accuracy: stateWeights[color][id] ? stateSums[color][id] / stateWeights[color][id] : null,
+                moves: stateMoves[color][id],
+            }
+        }
+
+        return result
+    }
+
     return {
         total,
         phases,
@@ -299,6 +374,14 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
         series: { w: smoothSeries(points.w), b: smoothSeries(points.b) },
         rated: { w: accuracyValues.w.length, b: accuracyValues.b.length },
         events,
+        acpl: {
+            w: acplCounts.w ? acplTotals.w / acplCounts.w : null,
+            b: acplCounts.b ? acplTotals.b / acplCounts.b : null,
+        },
+        state: {
+            w: summarizeState("w"),
+            b: summarizeState("b"),
+        },
     }
 }
 

@@ -235,6 +235,12 @@ export default function RatingMethodology(props: { className?: string, username?
                             <li>Deeper scans see more tactics, so the same game can get a different accuracy and rating at each depth. The comparison above measures that change on your own games.</li>
                             <li>When the opponent rating is known, a game rating above the opponent&apos;s level follows an exponential curve toward the opponent&apos;s rating + {OPPONENT_RATING_MARGIN}, the same margin FIDE gives a single win. The curve bends smoothly instead of cutting off, so stronger opposition still supports a higher rating.</li>
                             <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
+                            <li>ACPL (average centipawn loss) is the mean drop in engine evaluation on your rated moves, in hundredths of a pawn. Book and forced moves are left out, and a single move loss is capped at 1000 centipawns.</li>
+                            <li>Accuracy by game state splits your rated moves by your win chance before the move: ahead above 65%, behind below 35%, equal in between.</li>
+                            <li>Conversion is the share of games won after you reached a 75% win chance. Comeback is the share of points scored after you fell below a 25% win chance.</li>
+                            <li>Performance rating is your average opponent rating plus the FIDE score-to-points table. Score vs expectation compares your actual score with the FIDE expected score from pre-game ratings. Both use rated games only.</li>
+                            <li>The FIDE-style Elo chart seeds the new-player K-factor count from your Chess.com account game total when it is available, so the same game keeps the same K when you change the report range.</li>
+                            <li>Results are saved in this browser after each game. A repeated range, a calendar day or a resumed scan reuses saved analysis instead of searching the same moves again.</li>
                         </ul>
                     </div>
                 </div>

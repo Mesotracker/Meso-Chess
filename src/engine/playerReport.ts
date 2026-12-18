@@ -1,4 +1,8 @@
 import { accuracyToElo, accuracyToPhaseElo, avg, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
+import type { accuracyStateSummary } from "./accuracy"
+import { cacheGet, cacheSet } from "./cache"
+import { findOpening, getOpeningBookIndex } from "./openings"
+import { expectedScoreFor, performanceRatingFromScore, standardDeviation } from "./ratingStats"
 import { openings, parsePGN } from "./stockfish"
 import type { move } from "./stockfish"
 import type { moveRating } from "./ratings"
@@ -116,6 +120,60 @@ export interface ReportGame {
     mistakes: number,
     blunders: number,
     criticals: number,
+    acpl: number | null,
+    state: accuracyStateSummary,
+    openingName: string | null,
+    reachedWinning: boolean,
+    reachedLosing: boolean,
+}
+
+export interface ReportColorStats {
+    games: number,
+    wins: number,
+    draws: number,
+    losses: number,
+    score: number | null,
+    accuracy: number | null,
+    elo: number | null,
+}
+
+export interface ReportOpponentBand {
+    id: "below" | "near" | "above",
+    label: string,
+    games: number,
+    score: number,
+    accuracy: number | null,
+    elo: number | null,
+}
+
+export interface ReportResultsSummary {
+    games: number,
+    score: number | null,
+    averageOpponent: number | null,
+    performance: number | null,
+    expectationGames: number,
+    actualPoints: number | null,
+    expectedPoints: number | null,
+    diff: number | null,
+}
+
+export interface ReportOpeningResult {
+    name: string,
+    games: number,
+    wins: number,
+    draws: number,
+    losses: number,
+    score: number,
+    accuracy: number | null,
+    openingMistakes: number,
+    openingBlunders: number,
+}
+
+export interface ReportActivity {
+    activeDays: number,
+    gamesPerWeek: number | null,
+    currentWinStreak: number,
+    longestWinStreak: number,
 }
 
 export interface ReportSummary {
@@ -125,14 +183,27 @@ export interface ReportSummary {
     averageAccuracy: number | null,
     totalRatedMoves: number,
     estimatedElo: number | null,
+    eloInterval: { low: number, high: number } | null,
     totalBrilliants: number,
     gamesWithBrilliants: number,
     brilliantBreakdown: Omit<ReportBrilliants, "total">,
     phases: ReportPhases,
     timeClasses: ReportTimeClass[],
     bestGame: ReportGame | null,
+    worstGame: ReportGame | null,
     moveCounts: ReportMoveCounts,
     record: { wins: number, draws: number, losses: number },
+    results: ReportResultsSummary,
+    acpl: number | null,
+    errorRate: number | null,
+    state: accuracyStateSummary,
+    conversion: { opportunities: number, converted: number, rate: number | null },
+    comeback: { opportunities: number, points: number, rate: number | null },
+    colorSplit: { w: ReportColorStats, b: ReportColorStats },
+    opponentBands: ReportOpponentBand[],
+    consistency: { eloStdDev: number | null, accuracyStdDev: number | null },
+    openings: ReportOpeningResult[],
+    activity: ReportActivity,
 }
 
 export interface ReportGamePreview {
@@ -173,6 +244,32 @@ async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
         if (signal.aborted) throw abortError()
         throw new ReportError("Chess.com returned an unexpected response. Try again in a moment.")
     }
+}
+
+const JSON_CACHE_MS = 10 * 60 * 1000
+const jsonMemory = new Map<string, { value: unknown, at: number }>()
+
+// Chess.com month archives do not change after the month ends, and a report and
+// its calendar often ask for the same month. Keep a short cached copy so the
+// second read is free and the API is not called twice.
+async function fetchJsonCached<T>(url: string, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) throw abortError()
+
+    const memory = jsonMemory.get(url)
+    if (memory && Date.now() - memory.at <= JSON_CACHE_MS) return memory.value as T
+
+    const key = `chesscom:${url}`
+    const stored = await cacheGet<T>(key, JSON_CACHE_MS)
+    if (signal.aborted) throw abortError()
+    if (stored !== null) {
+        jsonMemory.set(url, { value: stored, at: Date.now() })
+        return stored
+    }
+
+    const value = await fetchJson<T>(url, signal)
+    jsonMemory.set(url, { value, at: Date.now() })
+    void cacheSet(key, value)
+    return value
 }
 
 function getCutoff(range: ReportRange, now: number) {
@@ -217,7 +314,7 @@ function archiveMonthKey(archiveUrl: string) {
 }
 
 async function fetchReportArchives(player: string, signal: AbortSignal): Promise<ReportArchive[]> {
-    const response = await fetchJson<{ archives: string[] }>(`${CHESS_COM_API}/player/${encodeURIComponent(player)}/games/archives`, signal)
+    const response = await fetchJsonCached<{ archives: string[] }>(`${CHESS_COM_API}/player/${encodeURIComponent(player)}/games/archives`, signal)
     const urls = Array.isArray(response.archives) ? response.archives : []
     const archives: ReportArchive[] = []
 
@@ -230,7 +327,7 @@ async function fetchReportArchives(player: string, signal: AbortSignal): Promise
 }
 
 export async function fetchReportMonthDayCounts(archive: ReportArchive, signal: AbortSignal): Promise<Record<string, number>> {
-    const response = await fetchJson<{ games: ChessComGame[] }>(archive.url, signal)
+    const response = await fetchJsonCached<{ games: ChessComGame[] }>(archive.url, signal)
     const games = Array.isArray(response.games) ? response.games : []
     const counts: Record<string, number> = {}
 
@@ -285,7 +382,7 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     for (let i = relevant.length - 1; i >= 0; i--) {
         throwIfAborted(signal)
 
-        const archive = await fetchJson<{ games: ChessComGame[] }>(relevant[i].url, signal)
+        const archive = await fetchJsonCached<{ games: ChessComGame[] }>(relevant[i].url, signal)
         const monthGames = Array.isArray(archive.games) ? archive.games : []
 
         for (const game of monthGames) {
@@ -322,7 +419,7 @@ export async function fetchRecentFullReportGames(username: string, limit: number
         throwIfAborted(signal)
         monthsRead++
 
-        const archive = await fetchJson<{ games: ChessComGame[] }>(archives[i].url, signal)
+        const archive = await fetchJsonCached<{ games: ChessComGame[] }>(archives[i].url, signal)
         const monthGames = (Array.isArray(archive.games) ? archive.games : [])
             .filter(isStandardGame)
             .sort((a, b) => b.end_time - a.end_time)
@@ -362,16 +459,74 @@ export function createReportEngine() {
     return new window.Worker(`${basePath}/engine/${file}`)
 }
 
+const openingsMemory = new Map<string, openings>()
+const openingsInflight = new Map<string, Promise<openings>>()
+
 export async function fetchReportOpenings(signal: AbortSignal): Promise<openings> {
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
+    if (signal.aborted) throw abortError()
+
+    const cached = openingsMemory.get(basePath)
+    if (cached) return cached
+
+    const key = `openings:${basePath || "root"}`
+    const stored = await cacheGet<openings>(key)
+    if (signal.aborted) throw abortError()
+
+    if (stored && Object.keys(stored).length) {
+        openingsMemory.set(basePath, stored)
+        return stored
+    }
+
+    let pending = openingsInflight.get(basePath)
+    if (!pending) {
+        pending = (async () => {
+            const response = await fetch(`${basePath}/openings/openings.json`, { signal })
+            if (!response.ok) return {}
+            const data = await response.json() as openings
+            if (Object.keys(data).length) {
+                openingsMemory.set(basePath, data)
+                void cacheSet(key, data)
+            }
+            return data
+        })().finally(() => openingsInflight.delete(basePath))
+        openingsInflight.set(basePath, pending)
+    }
 
     try {
-        const response = await fetch(`${basePath}/openings/openings.json`, { signal })
-        if (!response.ok) return {}
-        return await response.json() as openings
+        return await pending
     } catch {
         if (signal.aborted) throw abortError()
         return {}
+    }
+}
+
+const PRIOR_GAMES_KEYS = ["chess_bullet", "chess_blitz", "chess_rapid", "chess_daily"]
+
+// Total standard games on the Chess.com account across the four normal time
+// classes. Used only to seed the new-player K-factor, so the same game keeps
+// the same K when the report range changes.
+export async function fetchReportPriorRatedGames(username: string, signal: AbortSignal): Promise<number | null> {
+    const player = username.trim()
+    if (!player) return null
+
+    try {
+        const stats = await fetchJsonCached<Record<string, { record?: { win?: number, loss?: number, draw?: number } } | undefined>>(
+            `${CHESS_COM_API}/player/${encodeURIComponent(player)}/stats`,
+            signal
+        )
+        let total = 0
+
+        for (const key of PRIOR_GAMES_KEYS) {
+            const record = stats[key]?.record
+            if (!record) continue
+            total += (record.win ?? 0) + (record.loss ?? 0) + (record.draw ?? 0)
+        }
+
+        return total > 0 ? total : null
+    } catch (error) {
+        if (signal.aborted) throw error
+        return null
     }
 }
 
@@ -389,6 +544,33 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     }
 
     return counts
+}
+
+export const REPORT_ANALYSIS_VERSION = 4
+
+function reportGameCacheKey(url: string, depth: number) {
+    return `report-game:v${REPORT_ANALYSIS_VERSION}:${depth}:${url}`
+}
+
+export async function getCachedReportGame(url: string, depth: number): Promise<ReportGame | null> {
+    const cached = await cacheGet<ReportGame>(reportGameCacheKey(url, depth))
+    return cached && cached.url === url ? cached : null
+}
+
+function playerWinChance(entry: move, color: "w" | "b"): number | null {
+    if (entry.mateInWhite !== undefined && entry.mateInWhite !== null) {
+        if (entry.mateInWhite === 0) return null
+        const winningForWhite = entry.mateInWhite > 0
+        return winningForWhite === (color === "w") ? 1 : 0
+    }
+
+    if (entry.whiteEval === undefined || entry.whiteEval === null) return null
+
+    const pawns = color === "w" ? entry.whiteEval : -entry.whiteEval
+    if (pawns >= 10) return 1
+    if (pawns <= -10) return 0
+
+    return 1 / (1 + Math.pow(10, -pawns / 4))
 }
 
 export async function analyzeReportGame(worker: Worker, game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void): Promise<ReportGame> {
@@ -430,6 +612,17 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
         }
     }
 
+    let reachedWinning = false
+    let reachedLosing = false
+    for (const entry of moves) {
+        const chance = playerWinChance(entry, color)
+        if (chance === null) continue
+        if (chance >= 0.75) reachedWinning = true
+        if (chance <= 0.25) reachedLosing = true
+    }
+
+    const openingName = findOpening(game.pgn, getOpeningBookIndex(openings))?.name ?? null
+
     return {
         url: game.url,
         endTime: game.end_time * 1000,
@@ -453,7 +646,26 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
         mistakes: events.mistake ?? 0,
         blunders: events.blunder ?? 0,
         criticals: events.critical ?? 0,
+        acpl: model.acpl[color],
+        state: model.state[color],
+        openingName,
+        reachedWinning,
+        reachedLosing,
     }
+}
+
+export async function analyzeReportGameCached(worker: Worker, game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void): Promise<{ game: ReportGame, cached: boolean }> {
+    const cached = await getCachedReportGame(game.url, depth)
+    if (signal.aborted) throw abortError()
+
+    if (cached) {
+        onProgress?.(100)
+        return { game: cached, cached: true }
+    }
+
+    const analyzed = await analyzeReportGame(worker, game, username, depth, openings, signal, onProgress)
+    void cacheSet(reportGameCacheKey(game.url, depth), analyzed)
+    return { game: analyzed, cached: false }
 }
 
 function medianElo(values: number[]) {
@@ -520,6 +732,195 @@ function summarizeTimeClasses(games: ReportGame[]): ReportTimeClass[] {
     }).sort((a, b) => b.games - a.games || a.timeClass.localeCompare(b.timeClass))
 }
 
+function summarizeColor(games: ReportGame[], color: "w" | "b"): ReportColorStats {
+    const list = games.filter(game => game.color === color)
+    let wins = 0, draws = 0, losses = 0
+
+    for (const game of list) {
+        if (game.result === "win") wins++
+        else if (game.result === "loss") losses++
+        else draws++
+    }
+
+    const rated = list.filter(game => game.accuracy !== null && game.elo !== null && game.elo > 0)
+    const moves = rated.reduce((total, game) => total + game.ratedMoves, 0)
+    const weightedAccuracy = rated.reduce((total, game) => total + (game.accuracy ?? 0) * game.ratedMoves, 0)
+
+    return {
+        games: list.length,
+        wins,
+        draws,
+        losses,
+        score: list.length ? (wins + draws * 0.5) / list.length : null,
+        accuracy: moves ? weightedAccuracy / moves : null,
+        elo: medianElo(rated.map(game => game.elo as number)),
+    }
+}
+
+function summarizeOpponentBands(games: ReportGame[]): ReportOpponentBand[] {
+    const eligible = games.filter(game => game.opponentRating > 0 && game.playerRating > 0)
+    const bands: { id: "below" | "near" | "above", label: string, match: (diff: number) => boolean }[] = [
+        { id: "below", label: "Lower rated (100+ below)", match: diff => diff <= -100 },
+        { id: "near", label: "Similar (under 100 apart)", match: diff => diff > -100 && diff < 100 },
+        { id: "above", label: "Higher rated (100+ above)", match: diff => diff >= 100 },
+    ]
+
+    return bands.map(band => {
+        const list = eligible.filter(game => band.match(game.opponentRating - game.playerRating))
+        const rated = list.filter(game => game.accuracy !== null && game.elo !== null)
+        const moves = rated.reduce((total, game) => total + game.ratedMoves, 0)
+        const weightedAccuracy = rated.reduce((total, game) => total + (game.accuracy ?? 0) * game.ratedMoves, 0)
+        const points = list.reduce((total, game) => total + (game.result === "win" ? 1 : game.result === "draw" ? 0.5 : 0), 0)
+
+        return {
+            id: band.id,
+            label: band.label,
+            games: list.length,
+            score: list.length ? points / list.length : 0,
+            accuracy: moves ? weightedAccuracy / moves : null,
+            elo: medianElo(rated.map(game => game.elo as number).filter(elo => elo > 0)),
+        }
+    }).filter(band => band.games > 0)
+}
+
+function summarizeResults(games: ReportGame[]): ReportResultsSummary {
+    const sample = games.filter(game => game.rated && game.opponentRating > 0)
+    if (!sample.length) {
+        return { games: 0, score: null, averageOpponent: null, performance: null, expectationGames: 0, actualPoints: null, expectedPoints: null, diff: null }
+    }
+
+    let points = 0
+    let opponentTotal = 0
+    for (const game of sample) {
+        points += game.result === "win" ? 1 : game.result === "draw" ? 0.5 : 0
+        opponentTotal += game.opponentRating
+    }
+
+    const score = points / sample.length
+    const averageOpponent = Math.round(opponentTotal / sample.length)
+    const performance = sample.length >= 5 ? performanceRatingFromScore(averageOpponent, score) : null
+
+    let actualPoints = 0
+    let expectedPoints = 0
+    let expectationGames = 0
+    for (const game of sample) {
+        if (game.playerRating <= 0) continue
+        expectationGames++
+        actualPoints += game.result === "win" ? 1 : game.result === "draw" ? 0.5 : 0
+        expectedPoints += expectedScoreFor(game.playerRating, game.opponentRating)
+    }
+
+    return {
+        games: sample.length,
+        score,
+        averageOpponent,
+        performance,
+        expectationGames,
+        actualPoints: expectationGames ? actualPoints : null,
+        expectedPoints: expectationGames ? expectedPoints : null,
+        diff: expectationGames ? actualPoints - expectedPoints : null,
+    }
+}
+
+function summarizeState(games: ReportGame[]): accuracyStateSummary {
+    const totals: Record<"ahead" | "equal" | "behind", { sum: number, moves: number }> = {
+        ahead: { sum: 0, moves: 0 },
+        equal: { sum: 0, moves: 0 },
+        behind: { sum: 0, moves: 0 },
+    }
+
+    for (const game of games) {
+        for (const id of ["ahead", "equal", "behind"] as const) {
+            const bucket = game.state[id]
+            if (!bucket || bucket.accuracy === null || bucket.moves <= 0) continue
+            totals[id].sum += bucket.accuracy * bucket.moves
+            totals[id].moves += bucket.moves
+        }
+    }
+
+    const result = { ahead: { accuracy: null, moves: 0 }, equal: { accuracy: null, moves: 0 }, behind: { accuracy: null, moves: 0 } } as accuracyStateSummary
+    for (const id of ["ahead", "equal", "behind"] as const) {
+        result[id] = {
+            accuracy: totals[id].moves ? totals[id].sum / totals[id].moves : null,
+            moves: totals[id].moves,
+        }
+    }
+
+    return result
+}
+
+function summarizeOpenings(games: ReportGame[]): ReportOpeningResult[] {
+    const map = new Map<string, { name: string, games: number, wins: number, draws: number, losses: number, accSum: number, accMoves: number, openingMistakes: number, openingBlunders: number }>()
+
+    for (const game of games) {
+        if (!game.openingName) continue
+
+        let entry = map.get(game.openingName)
+        if (!entry) {
+            entry = { name: game.openingName, games: 0, wins: 0, draws: 0, losses: 0, accSum: 0, accMoves: 0, openingMistakes: 0, openingBlunders: 0 }
+            map.set(game.openingName, entry)
+        }
+
+        entry.games++
+        if (game.result === "win") entry.wins++
+        else if (game.result === "loss") entry.losses++
+        else entry.draws++
+
+        const opening = game.phases.opening
+        if (opening.accuracy !== null && opening.moves > 0) {
+            entry.accSum += opening.accuracy * opening.moves
+            entry.accMoves += opening.moves
+        }
+        entry.openingMistakes += opening.mistakes
+        entry.openingBlunders += opening.blunders
+    }
+
+    return Array.from(map.values())
+        .map(entry => ({
+            name: entry.name,
+            games: entry.games,
+            wins: entry.wins,
+            draws: entry.draws,
+            losses: entry.losses,
+            score: (entry.wins + entry.draws * 0.5) / entry.games,
+            accuracy: entry.accMoves ? entry.accSum / entry.accMoves : null,
+            openingMistakes: entry.openingMistakes,
+            openingBlunders: entry.openingBlunders,
+        }))
+        .sort((a, b) => b.games - a.games || b.score - a.score || a.name.localeCompare(b.name))
+        .slice(0, 20)
+}
+
+const ACTIVITY_DAY_MS = 24 * 60 * 60 * 1000
+
+function summarizeActivity(games: ReportGame[]): ReportActivity {
+    if (!games.length) return { activeDays: 0, gamesPerWeek: null, currentWinStreak: 0, longestWinStreak: 0 }
+
+    const times = games.map(game => game.endTime)
+    const span = Math.max(...times) - Math.min(...times)
+    const activeDays = new Set(games.map(game => reportDayKey(game.endTime))).size
+    const spanDays = Math.max(1, span / ACTIVITY_DAY_MS)
+    const gamesPerWeek = span > 0 ? games.length / (spanDays / 7) : null
+
+    const chronological = games.slice().sort((a, b) => a.endTime - b.endTime)
+    let longestWinStreak = 0
+    let running = 0
+    for (const game of chronological) {
+        if (game.result === "win") {
+            running++
+            if (running > longestWinStreak) longestWinStreak = running
+        } else running = 0
+    }
+
+    let currentWinStreak = 0
+    for (let i = chronological.length - 1; i >= 0; i--) {
+        if (chronological[i].result !== "win") break
+        currentWinStreak++
+    }
+
+    return { activeDays, gamesPerWeek, currentWinStreak, longestWinStreak }
+}
+
 export function summarizeReport(games: ReportGame[]): ReportSummary {
     const ratedGames = games.filter(game => game.accuracy !== null && game.elo !== null)
     const totalRatedMoves = ratedGames.reduce((total, game) => total + game.ratedMoves, 0)
@@ -536,6 +937,13 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         if ((game.elo ?? 0) > (best.elo ?? 0)) return game
         if ((game.elo ?? 0) === (best.elo ?? 0) && (game.accuracy ?? 0) > (best.accuracy ?? 0)) return game
         return best
+    }, null)
+
+    const worstGame = ratedGames.reduce<ReportGame | null>((worst, game) => {
+        if (!worst) return game
+        if ((game.elo ?? 0) < (worst.elo ?? 0)) return game
+        if ((game.elo ?? 0) === (worst.elo ?? 0) && (game.accuracy ?? 0) < (worst.accuracy ?? 0)) return game
+        return worst
     }, null)
 
     const brilliantBreakdown = ratedGames.reduce((breakdown, game) => ({
@@ -564,6 +972,31 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         return record
     }, { wins: 0, draws: 0, losses: 0 })
 
+    let acplSum = 0
+    let acplMoves = 0
+    for (const game of ratedGames) {
+        if (game.acpl === null || game.ratedMoves <= 0) continue
+        acplSum += game.acpl * game.ratedMoves
+        acplMoves += game.ratedMoves
+    }
+
+    const errorCount = games.reduce((total, game) => {
+        return total + (game.moveCounts.mistake ?? 0) + (game.moveCounts.blunder ?? 0) + (game.moveCounts.critical ?? 0)
+    }, 0)
+
+    const winOpportunities = games.filter(game => game.reachedWinning)
+    const conversions = winOpportunities.filter(game => game.result === "win").length
+    const loseOpportunities = games.filter(game => game.reachedLosing)
+    const comebackPoints = loseOpportunities.reduce((total, game) => total + (game.result === "win" ? 1 : game.result === "draw" ? 0.5 : 0), 0)
+
+    const eloStdDev = standardDeviation(elos)
+    const accuracyStdDev = standardDeviation(ratedGames.map(game => game.accuracy as number))
+    let eloInterval: { low: number, high: number } | null = null
+    if (estimatedElo !== null && elos.length >= 3 && eloStdDev !== null) {
+        const margin = Math.max(25, Math.round((1.96 * eloStdDev) / Math.sqrt(elos.length)))
+        eloInterval = { low: Math.max(100, estimatedElo - margin), high: Math.min(3000, estimatedElo + margin) }
+    }
+
     return {
         games,
         trend: ratedGames.slice().sort((a, b) => a.endTime - b.endTime),
@@ -571,6 +1004,7 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         averageAccuracy: totalRatedMoves ? weightedAccuracy / totalRatedMoves : null,
         totalRatedMoves,
         estimatedElo,
+        eloInterval,
         totalBrilliants,
         gamesWithBrilliants,
         brilliantBreakdown,
@@ -581,7 +1015,19 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         },
         timeClasses: summarizeTimeClasses(games),
         bestGame,
+        worstGame,
         moveCounts,
         record,
+        results: summarizeResults(games),
+        acpl: acplMoves ? acplSum / acplMoves : null,
+        errorRate: totalRatedMoves ? (errorCount / totalRatedMoves) * 100 : null,
+        state: summarizeState(games),
+        conversion: { opportunities: winOpportunities.length, converted: conversions, rate: winOpportunities.length ? conversions / winOpportunities.length : null },
+        comeback: { opportunities: loseOpportunities.length, points: comebackPoints, rate: loseOpportunities.length ? comebackPoints / loseOpportunities.length : null },
+        colorSplit: { w: summarizeColor(games, "w"), b: summarizeColor(games, "b") },
+        opponentBands: summarizeOpponentBands(games),
+        consistency: { eloStdDev, accuracyStdDev },
+        openings: summarizeOpenings(games),
+        activity: summarizeActivity(games),
     }
 }

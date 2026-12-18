@@ -2,11 +2,13 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
-    analyzeReportGame,
+    analyzeReportGameCached,
     createReportEngine,
     fetchReportGames,
     fetchReportMonthDayCounts,
     fetchReportOpenings,
+    fetchReportPriorRatedGames,
+    getCachedReportGame,
     reportDayFromKey,
     REPORT_RANGES,
     ReportError,
@@ -25,6 +27,28 @@ type ReportStatus = "idle" | "fetching" | "starting" | "analyzing" | "done" | "e
 
 const DEFAULT_RANGE: ReportRange = "week"
 const ENGINE_TIMEOUT = 30000
+const LAST_SCAN_KEY = "reportLastScan"
+
+interface SavedScan {
+    username: string,
+    range: ReportRange,
+    depth: number,
+    at: number,
+}
+
+function loadSavedScan(): SavedScan | null {
+    try {
+        const raw = localStorage.getItem(LAST_SCAN_KEY)
+        if (!raw) return null
+        const value = JSON.parse(raw) as Partial<SavedScan>
+        if (typeof value.username !== "string" || !value.username.trim()) return null
+        if (!REPORT_RANGES.some(option => option.id === value.range)) return null
+        if (!DEPTH_LEVELS.some(level => level.depth === value.depth)) return null
+        return { username: value.username, range: value.range as ReportRange, depth: value.depth as number, at: typeof value.at === "number" ? value.at : Date.now() }
+    } catch {
+        return null
+    }
+}
 
 interface CurrentGame {
     index: number,
@@ -84,6 +108,7 @@ export default function PlayerReport() {
     const [currentGame, setCurrentGame] = useState<CurrentGame | null>(null)
     const [games, setGames] = useState<ReportGame[]>([])
     const [skipped, setSkipped] = useState(0)
+    const [skippedDetails, setSkippedDetails] = useState<{ url: string, opponent: string, reason: string }[]>([])
     const [error, setError] = useState<string | null>(null)
     const [calendarArchives, setCalendarArchives] = useState<ReportArchive[]>([])
     const [calendarCounts, setCalendarCounts] = useState<Record<string, number>>({})
@@ -91,6 +116,9 @@ export default function PlayerReport() {
     const [calendarLoadingMonth, setCalendarLoadingMonth] = useState<string | null>(null)
     const [calendarFailedMonth, setCalendarFailedMonth] = useState<string | null>(null)
     const [activeSlice, setActiveSlice] = useState<ReportSlice | null>(null)
+    const [savedCount, setSavedCount] = useState(0)
+    const [priorRatedGames, setPriorRatedGames] = useState<number | null>(null)
+    const [lastScan, setLastScan] = useState<SavedScan | null>(null)
 
     const abortRef = useRef<AbortController | null>(null)
     const workerRef = useRef<Worker | null>(null)
@@ -146,6 +174,8 @@ export default function PlayerReport() {
 
         const savedDepth = Number(localStorage.getItem("reportDepth"))
         if (DEPTH_LEVELS.some(level => level.depth === savedDepth)) setDepth(savedDepth)
+
+        setLastScan(loadSavedScan())
     }, [])
 
     useEffect(() => {
@@ -180,13 +210,15 @@ export default function PlayerReport() {
         } catch { }
     }
 
-    async function startReport(player: string, reportRange: ReportRange, slice: ReportSlice | null) {
+    async function startReport(player: string, reportRange: ReportRange, slice: ReportSlice | null, depthOverride?: number) {
         if (running || abortRef.current) return
 
         if (!player) {
             setError("Enter a Chess.com username.")
             return
         }
+
+        const scanDepth = depthOverride ?? depth
 
         if (!slice) {
             localStorage.setItem("reportUsername", player)
@@ -202,22 +234,55 @@ export default function PlayerReport() {
 
         setResultUsername(player)
         setResultRange(reportRange)
-        setResultDepth(depth)
+        setResultDepth(scanDepth)
         setActiveSlice(slice)
 
         setError(null)
         setGames([])
         setSkipped(0)
+        setSkippedDetails([])
         setProgress(0)
+        setSavedCount(0)
+        setPriorRatedGames(null)
         setCurrentGame(null)
         setMessage("Fetching game archives…")
         setStatus("fetching")
+
+        const saved: SavedScan = { username: player, range: reportRange, depth: scanDepth, at: Date.now() }
+        try {
+            localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(saved))
+        } catch {
+            // Storage can be full. The scan still runs without a resume point.
+        }
+        setLastScan(saved)
 
         const controller = new AbortController()
         abortRef.current = controller
 
         let worker: Worker | null = null
+        let openings: Awaited<ReturnType<typeof fetchReportOpenings>> | null = null
         let skippedGames = 0
+        let cachedHits = 0
+        const skippedList: { url: string, opponent: string, reason: string }[] = []
+
+        async function ensureEngine() {
+            if (worker) return
+
+            setStatus("starting")
+            setMessage("Loading the analysis engine…")
+
+            worker = createReportEngine()
+            workerRef.current = worker
+
+            const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
+            await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
+
+            if (controller.signal.aborted) throw new ReportError("Report cancelled.")
+
+            openings = await fetchReportOpenings(controller.signal)
+            setStatus("analyzing")
+            setMessage("Analyzing games…")
+        }
 
         try {
             const fetched = await fetchReportGames(
@@ -231,23 +296,19 @@ export default function PlayerReport() {
             if (!slice) setCalendarArchives(fetched.archives)
 
             if (!fetched.games.length) {
+                localStorage.removeItem(LAST_SCAN_KEY)
+                setLastScan(null)
                 setStatus("empty")
                 setMessage("")
                 return
             }
 
-            setStatus("starting")
-            setMessage("Loading the analysis engine…")
-
-            worker = createReportEngine()
-            workerRef.current = worker
-
-            const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
-            await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
-
+            // Account game count lets the FIDE chart keep the same K-factor
+            // across different report ranges.
+            const prior = await fetchReportPriorRatedGames(player, controller.signal)
             if (controller.signal.aborted) throw new ReportError("Report cancelled.")
+            setPriorRatedGames(prior)
 
-            const openings = await fetchReportOpenings(controller.signal)
             const total = fetched.games.length
             const analyzed: ReportGame[] = []
 
@@ -267,29 +328,58 @@ export default function PlayerReport() {
                 })
 
                 try {
-                    const analyzedGame = await analyzeReportGame(
-                        worker,
+                    const cached = await getCachedReportGame(game.url, scanDepth)
+                    if (controller.signal.aborted) throw new ReportError("Report cancelled.")
+
+                    if (cached) {
+                        analyzed.push(cached)
+                        cachedHits++
+                        setSavedCount(cachedHits)
+                        setProgress(Math.min(99, ((i + 1) / total) * 100))
+                        continue
+                    }
+
+                    await ensureEngine()
+
+                    const engine = worker as Worker | null
+                    const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
+                    if (!engine || !book) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
+
+                    const result = await analyzeReportGameCached(
+                        engine,
                         game,
                         player,
-                        depth,
-                        openings,
+                        scanDepth,
+                        book,
                         controller.signal,
                         gameProgress => {
                             setProgress(Math.min(99, ((i + Math.min(gameProgress, 100) / 100) / total) * 100))
                         }
                     )
 
-                    analyzed.push(analyzedGame)
-                    setGames([...analyzed])
+                    analyzed.push(result.game)
+                    if (result.cached) {
+                        cachedHits++
+                        setSavedCount(cachedHits)
+                    }
                 } catch (gameError) {
                     if (controller.signal.aborted) throw gameError
                     skippedGames++
+                    skippedList.push({
+                        url: game.url,
+                        opponent: game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username,
+                        reason: gameError instanceof Error ? gameError.message : "The game could not be read.",
+                    })
                 }
             }
 
             setSkipped(skippedGames)
+            setSkippedDetails(skippedList)
 
             if (!analyzed.length) {
+                if (skippedList.length > 0) {
+                    throw new ReportError(`None of the games in this range could be analyzed. First skipped game: ${skippedList[0].reason}`)
+                }
                 throw new ReportError(slice
                     ? `None of the games in ${slice.label} could be analyzed. Try another day or week.`
                     : "None of the games in this range could be analyzed. Try a different range or player.")
@@ -299,8 +389,11 @@ export default function PlayerReport() {
                 rangeScanRef.current = { games: analyzed, skipped: skippedGames }
             }
 
+            localStorage.removeItem(LAST_SCAN_KEY)
+            setLastScan(null)
             setProgress(100)
             setMessage("")
+            setGames(analyzed)
             setStatus("done")
         } catch (reportError) {
             if (controller.signal.aborted) {
@@ -316,12 +409,13 @@ export default function PlayerReport() {
             abortRef.current = null
             workerRef.current = null
 
-            if (worker) {
+            const activeWorker = worker as Worker | null
+            if (activeWorker) {
                 try {
-                    worker.postMessage("quit")
+                    activeWorker.postMessage("quit")
                 } catch { }
 
-                worker.terminate()
+                activeWorker.terminate()
             }
         }
     }
@@ -368,7 +462,7 @@ export default function PlayerReport() {
         const cached = rangeScanRef.current
 
         if (!cached) {
-            void startReport(resultUsername, resultRange, null)
+            void startReport(resultUsername, resultRange, null, resultDepth)
             return
         }
 
@@ -378,6 +472,20 @@ export default function PlayerReport() {
         setProgress(100)
         setError(null)
         setStatus("done")
+    }
+
+    function resumeLastScan() {
+        if (running || !lastScan) return
+
+        setUsername(lastScan.username)
+        setRange(lastScan.range)
+        setDepth(lastScan.depth)
+        void startReport(lastScan.username, lastScan.range, null, lastScan.depth)
+    }
+
+    function retrySkipped() {
+        if (running || !resultUsername) return
+        void startReport(resultUsername, resultRange, activeSlice, resultDepth)
     }
 
     const barWidth = status === "analyzing" ? `${Math.max(1, progress)}%` : status === "starting" ? "12%" : "8%"
@@ -442,9 +550,29 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Every game is scanned at depth {depth}. Every standard game in the selected range is analyzed.
-                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts: browse any archived month, then click a day or a week to review it. A rating methodology panel with graphs is included at the end of every report.
+                    Finished games are saved in this browser, so a resume, a repeated range or a day from the calendar does not search them again.
+                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts: browse any archived month, then click a day or a week to review it.
                 </p>
             </form>
+
+            {lastScan && !running ? (
+                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-row flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                        <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">Unfinished scan</span>
+                        <p className="text-sm text-foreground">
+                            <span className="font-bold">{lastScan.username}</span> · {REPORT_RANGES.find(option => option.id === lastScan.range)?.label ?? lastScan.range} · depth {lastScan.depth}
+                        </p>
+                        <p className="text-xs text-foregroundGrey">Games already scanned come from saved analysis.</p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={resumeLastScan}
+                        className="px-4 py-2 rounded-borderRoundness bg-backgroundBoxBoxHighlighted text-sm font-extrabold text-black hover:bg-backgroundBoxBoxHighlightedHover transition-colors"
+                    >
+                        Resume scan
+                    </button>
+                </div>
+            ) : ""}
 
             {error ? (
                 <div className="bg-lossRed text-white rounded-borderRoundness p-3 font-bold" role="alert">{error}</div>
@@ -467,7 +595,10 @@ export default function PlayerReport() {
                     </div>
 
                     <div className="flex flex-row flex-wrap justify-between gap-2 text-sm text-foregroundGrey">
-                        <span className="min-w-0 truncate">{message}</span>
+                        <span className="min-w-0 truncate">
+                            {message}
+                            {savedCount ? ` · ${savedCount} ${savedCount === 1 ? "game" : "games"} from saved analysis` : ""}
+                        </span>
                         {currentGame ? <span className="whitespace-nowrap">Game {currentGame.index} of {currentGame.total}</span> : ""}
                     </div>
 
@@ -522,7 +653,10 @@ export default function PlayerReport() {
                     sliceLabel={activeSlice?.label ?? null}
                     depth={resultDepth}
                     skipped={skipped}
+                    skippedDetails={skippedDetails}
+                    accountGames={priorRatedGames}
                     onShowRange={showRange}
+                    onRetrySkipped={retrySkipped}
                 />
             ) : ""}
         </div>

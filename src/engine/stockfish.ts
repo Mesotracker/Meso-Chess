@@ -701,12 +701,41 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     return { moveRating: standardRating, comment: COMMENTS[standardRating][commentNumber] }
 }
 
+interface CachedSearch {
+    bestMove: square[],
+    staticEval: string[],
+    bestMoveCoronation?: PieceSymbol,
+}
+
+// Opening positions repeat across games. Keep the engine result for each
+// position and depth so a new game does not search the same position again.
+const searchCache = new Map<string, CachedSearch>()
+const SEARCH_CACHE_LIMIT = 40000
+
 async function analyze(program: Worker, fen: string, depth: number, signal: AbortSignal) {
+    if (signal.aborted) throw new Error('cancelled')
+
+    const key = `${depth}:${fen}`
+    const cached = searchCache.get(key)
+    if (cached) {
+        return { bestMove: cached.bestMove, staticEval: cached.staticEval, bestMoveCoronation: cached.bestMoveCoronation }
+    }
+
     program.postMessage(`position fen ${fen}`)
 
     try {
         const { bestMove, staticEval, coronation } = await getBestMove(program, depth, signal)
-        return { bestMove, staticEval, bestMoveCoronation: coronation }
+        const result: CachedSearch = { bestMove, staticEval, bestMoveCoronation: coronation }
+
+        if (staticEval.length) {
+            if (searchCache.size >= SEARCH_CACHE_LIMIT) {
+                const oldest = searchCache.keys().next().value
+                if (oldest !== undefined) searchCache.delete(oldest)
+            }
+            searchCache.set(key, result)
+        }
+
+        return result
     } catch {
         throw new Error('cancelled')
     }

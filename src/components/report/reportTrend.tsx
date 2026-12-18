@@ -55,6 +55,14 @@ export default function ReportTrend(props: { games: ReportGame[] }) {
         setHovered(Math.min(Math.max(index, 0), points.length - 1))
     }
 
+    function handleKeyDown(e: React.KeyboardEvent<SVGSVGElement>) {
+        if (!hasTrend || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return
+        e.preventDefault()
+        const current = hovered === null ? points.length - 1 : hovered
+        const next = e.key === "ArrowLeft" ? Math.max(0, current - 1) : Math.min(points.length - 1, current + 1)
+        setHovered(next)
+    }
+
     const average = values.length ? values.reduce((total, value) => total + value, 0) / values.length : 0
     const active = hovered !== null ? points[hovered] : points[points.length - 1]
 
@@ -74,12 +82,14 @@ export default function ReportTrend(props: { games: ReportGame[] }) {
                         <svg
                             width={width}
                             height={HEIGHT}
-                            className="bg-evaluationBarBlack rounded-borderRoundness"
+                            tabIndex={0}
+                            className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted"
                             role="img"
-                            aria-label="Accuracy across scanned games"
+                            aria-label="Accuracy across scanned games. Use left and right arrow keys to move through games."
                             onMouseMove={hoverPoint}
                             onMouseLeave={() => setHovered(null)}
                             onClick={hoverPoint}
+                            onKeyDown={handleKeyDown}
                         >
                             {TICKS.map(tick => (
                                 <g key={tick}>

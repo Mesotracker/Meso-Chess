@@ -8,7 +8,7 @@ import {
     ReportError,
 } from "@/engine/playerReport"
 import type { ReportGamePreview } from "@/engine/playerReport"
-import { BRILLIANT_FINDER_DEPTH, runBrilliantScan } from "@/engine/brilliantFinder"
+import { BRILLIANT_FINDER_DEPTH, getCachedBrilliantScan, runBrilliantScan, saveCachedBrilliantScan } from "@/engine/brilliantFinder"
 import type { BrilliantEvent } from "@/engine/brilliantFinder"
 import { prepareStockfish } from "@/engine/stockfish"
 import { getRatingLabel } from "@/engine/ratings"
@@ -98,6 +98,7 @@ export default function BrilliantFinder() {
     const [scannedPlies, setScannedPlies] = useState(0)
     const [totalPlies, setTotalPlies] = useState(0)
     const [elapsed, setElapsed] = useState(0)
+    const [fromCache, setFromCache] = useState(false)
     const [scanError, setScanError] = useState<string | null>(null)
 
     const gamesAbortRef = useRef<AbortController | null>(null)
@@ -172,6 +173,7 @@ export default function BrilliantFinder() {
         setScannedPlies(0)
         setTotalPlies(0)
         setElapsed(0)
+        setFromCache(false)
         setScanError(null)
         setStatus("scanning")
 
@@ -179,6 +181,20 @@ export default function BrilliantFinder() {
         let worker: Worker | null = null
 
         try {
+            const cached = await getCachedBrilliantScan(game.url, BRILLIANT_FINDER_DEPTH)
+            if (controller.signal.aborted) return
+
+            if (cached) {
+                setEvents(cached.events)
+                setProgress(100)
+                setScannedPlies(cached.totalMoves)
+                setTotalPlies(cached.totalMoves)
+                setElapsed(cached.elapsedMs)
+                setFromCache(true)
+                setStatus("done")
+                return
+            }
+
             worker = createReportEngine()
             workerRef.current = worker
 
@@ -203,6 +219,8 @@ export default function BrilliantFinder() {
             })
 
             if (controller.signal.aborted) throw new ReportError("Scan cancelled.")
+
+            void saveCachedBrilliantScan(game.url, BRILLIANT_FINDER_DEPTH, result)
 
             setProgress(100)
             setScannedPlies(result.totalMoves)
@@ -246,6 +264,8 @@ export default function BrilliantFinder() {
     const missed = events.filter(isMissed)
     const greats = events.filter(event => event.kind === "great").length
     const brilliants = events.filter(event => event.kind === "brilliant").length
+    const foundPer100 = totalPlies > 0 ? (found.length / totalPlies) * 100 : null
+    const missedPer100 = totalPlies > 0 ? (missed.length / totalPlies) * 100 : null
 
     return (
         <div className="w-full max-w-[1050px] mx-auto flex flex-col gap-4 py-2">
@@ -359,7 +379,7 @@ export default function BrilliantFinder() {
                                         <span className="text-sm font-extrabold text-foreground">Live scan</span>
                                     </>
                                 ) : (
-                                    <span className="text-sm font-extrabold text-foreground">{status === "cancelled" ? "Scan cancelled" : "Scan complete"}</span>
+                                    <span className="text-sm font-extrabold text-foreground">{status === "cancelled" ? "Scan cancelled" : fromCache ? "Saved scan" : "Scan complete"}</span>
                                 )}
                             </div>
                         </div>
@@ -377,7 +397,9 @@ export default function BrilliantFinder() {
                                     ? totalPlies ? `Move ${Math.min(scannedPlies, totalPlies)} of ${totalPlies}` : "Reading the game…"
                                     : status === "cancelled"
                                         ? `${Math.min(scannedPlies, totalPlies)} of ${totalPlies || "?"} moves scanned before cancelling`
-                                        : `${totalPlies} moves scanned in ${(elapsed / 1000).toFixed(1)}s at depth ${BRILLIANT_FINDER_DEPTH}`}
+                                        : fromCache
+                                            ? `${totalPlies} moves · saved scan at depth ${BRILLIANT_FINDER_DEPTH}`
+                                            : `${totalPlies} moves scanned in ${(elapsed / 1000).toFixed(1)}s at depth ${BRILLIANT_FINDER_DEPTH}`}
                             </span>
                             <span>{Math.floor(progress)}%</span>
                         </div>
@@ -387,6 +409,11 @@ export default function BrilliantFinder() {
                             <Counter label="Brilliant" value={brilliants} className="text-highlightGenius" />
                             <Counter label="Missed" value={missed.length} className="text-foreground" />
                             <Counter label="Moves seen" value={totalPlies ? Math.min(scannedPlies, totalPlies) : "—"} className="text-foreground" />
+                        </div>
+                        <div className="flex flex-row flex-wrap gap-x-4 gap-y-1 text-xs text-foregroundGrey">
+                            <span>Found per 100 moves: <span className="font-bold text-foreground">{foundPer100 === null ? "—" : foundPer100.toFixed(1)}</span></span>
+                            <span>Missed per 100 moves: <span className="font-bold text-foreground">{missedPer100 === null ? "—" : missedPer100.toFixed(1)}</span></span>
+                            <span>This game: {capitalize(selected.timeClass)} · {selected.rated ? "Rated" : "Unrated"}</span>
                         </div>
 
                         {scanning ? (

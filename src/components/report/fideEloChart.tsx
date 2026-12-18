@@ -69,10 +69,12 @@ interface ChartPoint {
     game: FideEloGame | null,
 }
 
-export default function FideEloChart(props: { games: ReportGame[] }) {
-    const { games } = props
+export default function FideEloChart(props: { games: ReportGame[], accountGames?: number | null }) {
+    const { games, accountGames } = props
 
-    const history = useMemo(() => buildFideEloHistory(games), [games])
+    const ratedCount = useMemo(() => games.filter(game => game.rated && game.opponentRating > 0).length, [games])
+    const priorGames = accountGames && accountGames > 0 ? Math.max(0, accountGames - ratedCount) : 0
+    const history = useMemo(() => buildFideEloHistory(games, priorGames), [games, priorGames])
     const projection = useMemo(() => projectFideElo(history), [history])
     const containerRef = useRef<HTMLDivElement>(null)
     const [width, setWidth] = useState(600)
@@ -133,6 +135,20 @@ export default function FideEloChart(props: { games: ReportGame[] }) {
         setHovered(Math.min(Math.max(index, 0), points.length - 1))
     }
 
+    function handleKeyDown(e: React.KeyboardEvent<SVGSVGElement>) {
+        if (!hasHistory || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return
+        e.preventDefault()
+
+        if (hovered === -1) {
+            if (e.key === "ArrowLeft") setHovered(points.length - 1)
+            return
+        }
+
+        const current = hovered === null ? points.length - 1 : hovered
+        const next = e.key === "ArrowLeft" ? Math.max(0, current - 1) : Math.min(points.length - 1, current + 1)
+        setHovered(next)
+    }
+
     const projectionHover = hovered === -1 && projection !== null
     const activeIndex = hovered === null || hovered === -1 ? points.length - 1 : Math.min(hovered, points.length - 1)
     const active = points[activeIndex]
@@ -166,7 +182,11 @@ export default function FideEloChart(props: { games: ReportGame[] }) {
             <p className="text-xs text-foregroundGrey leading-snug">
                 Rated games only. Each result moves the rating by the FIDE expected score against the opponent&apos;s rating and the K-factor
                 ({FIDE_K_NEW} for the first {FIDE_NEW_GAME_LIMIT} games, {FIDE_K_STANDARD} below {FIDE_TOP_RATING}, {FIDE_K_TOP} at {FIDE_TOP_RATING}+),
-                starting from the earliest Chess.com rating in this range. The dashed line projects 3 months ahead, leaning toward the last week&apos;s trend over the full straight-line fit; the shaded band is the likely range, covering last week&apos;s overall change, the line-fit error and the straight-line estimate.
+                starting from the earliest Chess.com rating in this range.
+                {priorGames > 0
+                    ? ` The K-factor count starts from ${priorGames} earlier account ${priorGames === 1 ? "game" : "games"}, so the same game keeps the same K across report ranges.`
+                    : " The K-factor counts rated games in this range when account game totals are not available."}
+                {" "}The dashed line projects 3 months ahead, leaning toward the last week&apos;s trend over the full straight-line fit; the shaded band is the likely range, covering last week&apos;s overall change, the line-fit error and the straight-line estimate.
             </p>
             {hasHistory ? (
                 <>
@@ -174,12 +194,14 @@ export default function FideEloChart(props: { games: ReportGame[] }) {
                         <svg
                             width={width}
                             height={HEIGHT}
-                            className="bg-evaluationBarBlack rounded-borderRoundness"
+                            tabIndex={0}
+                            className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted"
                             role="img"
-                            aria-label="FIDE-style Elo across rated games with a three-month projection"
+                            aria-label={`FIDE-style Elo across rated games with a three-month projection. ${activeLabel}. Use left and right arrow keys to move through games.`}
                             onMouseMove={hoverPoint}
                             onMouseLeave={() => setHovered(null)}
                             onClick={hoverPoint}
+                            onKeyDown={handleKeyDown}
                         >
                             {scale.ticks.map(tick => (
                                 <g key={tick}>

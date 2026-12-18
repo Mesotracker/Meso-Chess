@@ -34,8 +34,8 @@ function getAxisMax(values: number[]) {
     return Math.max(step * 2, Math.ceil((highest * 1.05) / step) * step)
 }
 
-export default function StrengthRadar(props: { summary: ReportSummary }) {
-    const { summary } = props
+export default function StrengthRadar(props: { summary: ReportSummary, accountGames?: number | null }) {
+    const { summary, accountGames } = props
     const axes: RadarAxis[] = []
 
     for (const phase of REPORT_PHASES) {
@@ -61,7 +61,9 @@ export default function StrengthRadar(props: { summary: ReportSummary }) {
         })
     }
 
-    const fideHistory = buildFideEloHistory(summary.games)
+    const ratedRangeGames = summary.games.filter(game => game.rated && game.opponentRating > 0).length
+    const priorGames = accountGames && accountGames > 0 ? Math.max(0, accountGames - ratedRangeGames) : 0
+    const fideHistory = buildFideEloHistory(summary.games, priorGames)
     if (fideHistory.rating !== null) {
         axes.push({
             id: "results",

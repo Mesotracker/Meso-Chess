@@ -2,8 +2,12 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import { fetchRecentReportGames, fetchReportOpenings, ReportError } from "@/engine/playerReport"
+import type { ReportGamePreview } from "@/engine/playerReport"
 import { analyzeOpenings, MIN_CONFIDENT_GAMES, OPENING_SAMPLE_SIZES } from "@/engine/openings"
 import type { OpeningColor, OpeningExplorerResult, OpeningRecord, OpeningRecommendation, OpeningStat } from "@/engine/openings"
+
+const TIME_CLASS_FILTERS = ["all", "bullet", "blitz", "rapid", "daily"]
+const TIME_CLASS_LABELS: Record<string, string> = { all: "All time classes", bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", daily: "Daily" }
 import { formatReportDay } from "@/components/report/format"
 
 type ExploreStatus = "idle" | "fetching" | "reading" | "done" | "empty"
@@ -66,6 +70,9 @@ function OpeningRow(props: { entry: OpeningStat }) {
                 <span>{entry.games} {entry.games === 1 ? "game" : "games"}</span>
                 <span>{entry.wins}W · {entry.draws}D · {entry.losses}L</span>
                 {entry.opponentRating !== null ? <span>avg opponent {entry.opponentRating}</span> : ""}
+                {entry.performance !== null ? <span>performance {entry.performance}</span> : ""}
+                {entry.confidence ? <span title="Likely range for the true score based on this sample">likely {Math.round(entry.confidence.low * 100)}–{Math.round(entry.confidence.high * 100)}%</span> : ""}
+                {entry.recentScore !== null ? <span>last {entry.recentGames}: {percent(entry.recentScore)}</span> : ""}
                 <span>last {formatReportDay(entry.lastPlayed)}</span>
                 <a
                     className="font-bold text-backgroundBoxBoxHighlightedHover hover:underline"
@@ -81,8 +88,8 @@ function OpeningRow(props: { entry: OpeningStat }) {
     )
 }
 
-function ColorPanel(props: { color: OpeningColor, stats: OpeningStat[] }) {
-    const entries = props.stats.filter(entry => entry.color === props.color)
+function ColorPanel(props: { color: OpeningColor, entries: OpeningStat[], unit: "line" | "family" }) {
+    const { entries } = props
     const best = entries.find(entry => entry.games >= MIN_CONFIDENT_GAMES) ?? entries[0] ?? null
 
     return (
@@ -90,7 +97,7 @@ function ColorPanel(props: { color: OpeningColor, stats: OpeningStat[] }) {
             <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                 <h2 className="font-extrabold text-lg text-foreground">As {colorLabel(props.color)}</h2>
                 <span className="text-xs text-foregroundGrey">
-                    {entries.length} {entries.length === 1 ? "line" : "lines"}
+                    {entries.length} {props.unit === "line" ? "line" : "family"}{entries.length === 1 ? "" : "s"}
                 </span>
             </div>
 
@@ -101,7 +108,7 @@ function ColorPanel(props: { color: OpeningColor, stats: OpeningStat[] }) {
                     {` · ${percent(best.score)} in ${best.games} ${best.games === 1 ? "game" : "games"}`}
                 </p>
             ) : (
-                <p className="text-sm text-foregroundGrey">No book opening found in the games as {colorLabel(props.color)}.</p>
+                <p className="text-sm text-foregroundGrey">No book opening found for {colorLabel(props.color)} with these filters.</p>
             )}
 
             {entries.length ? (
@@ -144,8 +151,12 @@ function recordDetail(record: OpeningRecord) {
 export default function OpeningExplorer() {
     const [username, setUsername] = useState("")
     const [sampleSize, setSampleSize] = useState(DEFAULT_SAMPLE_SIZE)
+    const [timeClassFilter, setTimeClassFilter] = useState("all")
+    const [ratedOnly, setRatedOnly] = useState(false)
+    const [groupBy, setGroupBy] = useState<"line" | "family">("line")
     const [resultUsername, setResultUsername] = useState("")
     const [resultSampleSize, setResultSampleSize] = useState(DEFAULT_SAMPLE_SIZE)
+    const [resultFilters, setResultFilters] = useState({ timeClass: "all", ratedOnly: false })
     const [status, setStatus] = useState<ExploreStatus>("idle")
     const [message, setMessage] = useState("")
     const [emptyMessage, setEmptyMessage] = useState("")
@@ -153,6 +164,8 @@ export default function OpeningExplorer() {
     const [result, setResult] = useState<OpeningExplorerResult | null>(null)
 
     const abortRef = useRef<AbortController | null>(null)
+    const previewsRef = useRef<ReportGamePreview[]>([])
+    const bookRef = useRef<Awaited<ReturnType<typeof fetchReportOpenings>> | null>(null)
 
     const running = status === "fetching" || status === "reading"
     const uniqueOpenings = useMemo(() => result ? new Set(result.stats.map(entry => entry.name)).size : 0, [result])
@@ -172,6 +185,26 @@ export default function OpeningExplorer() {
     function changeSampleSize(size: number) {
         setSampleSize(size)
         localStorage.setItem("openingSampleSize", String(size))
+    }
+
+    function applyFilters(nextTimeClass: string, nextRatedOnly: boolean) {
+        setTimeClassFilter(nextTimeClass)
+        setRatedOnly(nextRatedOnly)
+
+        const previews = previewsRef.current
+        const book = bookRef.current
+        if (!resultUsername || !previews.length || !book) return
+
+        const analyzed = analyzeOpenings(previews, book, resultUsername, { timeClass: nextTimeClass, ratedOnly: nextRatedOnly })
+        setResult(analyzed)
+        setResultFilters({ timeClass: nextTimeClass, ratedOnly: nextRatedOnly })
+
+        if (analyzed.recognized) {
+            setStatus("done")
+        } else {
+            setEmptyMessage("No book opening matched these filters in the current sample. Try another filter or a bigger sample.")
+            setStatus("empty")
+        }
     }
 
     function cancelExplore() {
@@ -224,18 +257,22 @@ export default function OpeningExplorer() {
             // Let the loading state paint before the local scan starts.
             await new Promise(resolve => setTimeout(resolve, 0))
 
-            const analyzed = analyzeOpenings(previews, book, player)
+            previewsRef.current = previews
+            bookRef.current = book
 
-            if (!analyzed.recognized) {
-                setResult(analyzed)
-                setStatus("empty")
-                setEmptyMessage("These games did not match any line in the opening book. Try a bigger sample or another player.")
-                return
-            }
+            const analyzed = analyzeOpenings(previews, book, player, { timeClass: timeClassFilter, ratedOnly })
 
             setResult(analyzed)
             setResultUsername(player)
             setResultSampleSize(sampleSize)
+            setResultFilters({ timeClass: timeClassFilter, ratedOnly })
+
+            if (!analyzed.recognized) {
+                setStatus("empty")
+                setEmptyMessage("These games did not match any line in the opening book. Try a bigger sample, another filter or another player.")
+                return
+            }
+
             setStatus("done")
         } catch (exploreError) {
             if (controller.signal.aborted) {
@@ -299,9 +336,34 @@ export default function OpeningExplorer() {
                     </button>
                 </div>
 
+                <div className="flex flex-row flex-wrap items-center gap-2">
+                    <label className="flex flex-row items-center gap-1.5 text-xs text-foregroundGrey">
+                        Time class
+                        <select
+                            aria-label="Filter by time class"
+                            value={timeClassFilter}
+                            disabled={running}
+                            onChange={event => applyFilters(event.currentTarget.value, ratedOnly)}
+                            className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 text-xs font-bold text-foreground outline-none disabled:opacity-60"
+                        >
+                            {TIME_CLASS_FILTERS.map(option => <option key={option} value={option}>{TIME_CLASS_LABELS[option]}</option>)}
+                        </select>
+                    </label>
+                    <label className="flex flex-row items-center gap-1.5 text-xs text-foregroundGrey">
+                        <input
+                            type="checkbox"
+                            checked={ratedOnly}
+                            disabled={running}
+                            onChange={event => applyFilters(timeClassFilter, event.currentTarget.checked)}
+                            className="accent-[var(--backgroundBoxBoxHighlighted)]"
+                        />
+                        Rated games only
+                    </label>
+                </div>
+
                 <p className="text-xs text-foregroundGrey">
                     Uses the opening book that ships with the app, so no engine depth is needed and a sample reads in seconds.
-                    Only standard Chess.com games are used. A new idea is another line from an opening you score well with; it is
+                    Only standard Chess.com games are used. Filters apply to the current sample right away. A new idea is another line from an opening you score well with; it is
                     not checked by the engine.
                 </p>
             </form>
@@ -355,6 +417,8 @@ export default function OpeningExplorer() {
                                 {" · "}{result.recognized} matched the book
                                 {result.unmatched ? ` · ${result.unmatched} not matched` : ""}
                                 {` · newest ${resultSampleSize} games`}
+                                {resultFilters.timeClass !== "all" ? ` · ${TIME_CLASS_LABELS[resultFilters.timeClass]}` : ""}
+                                {resultFilters.ratedOnly ? " · rated only" : ""}
                             </p>
                         </div>
                         <a
@@ -397,14 +461,33 @@ export default function OpeningExplorer() {
                         )}
                     </div>
 
+                    <div className="flex flex-row flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-foregroundGrey">
+                            Confidence is the likely range for the true score. Performance uses the FIDE score table. Recent form is the last 10 games.
+                        </span>
+                        <div role="group" aria-label="Group openings" className="flex flex-row items-center gap-0.5 rounded-borderRoundness bg-backgroundBoxBox p-0.5">
+                            {(["line", "family"] as const).map(option => (
+                                <button
+                                    key={option}
+                                    type="button"
+                                    aria-pressed={groupBy === option}
+                                    onClick={() => setGroupBy(option)}
+                                    className={`px-2.5 py-1 rounded-borderRoundness text-xs font-bold transition-colors ${groupBy === option ? "bg-backgroundBoxBoxHighlighted text-black" : "text-foregroundGrey hover:text-foregroundHighlighted"}`}
+                                >
+                                    {option === "line" ? "By line" : "By family"}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
                     <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
-                        <ColorPanel color="w" stats={result.stats} />
-                        <ColorPanel color="b" stats={result.stats} />
+                        <ColorPanel color="w" entries={(groupBy === "line" ? result.stats : result.families).filter(entry => entry.color === "w")} unit={groupBy} />
+                        <ColorPanel color="b" entries={(groupBy === "line" ? result.stats : result.families).filter(entry => entry.color === "b")} unit={groupBy} />
                     </div>
 
                     <p className="text-xs text-foregroundGrey">
                         A line is named at the deepest position that matched the opening book, so it can be more specific than the
-                        family name. Lines with 1 or 2 games are marked as a small sample.
+                        family name. Family totals join lines that share the name before the colon. Lines with 1 or 2 games are marked as a small sample.
                     </p>
                 </div>
             ) : ""}

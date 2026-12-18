@@ -1,5 +1,6 @@
 import { Chess } from "chess.js"
 import type { Color } from "chess.js"
+import { cacheGet, cacheSet } from "./cache"
 import { getRatingLabel } from "./ratings"
 import { isSacrifice, parsePGN } from "./stockfish"
 import { PIECE_VALUES } from "./tactics"
@@ -25,6 +26,22 @@ export interface Puzzle {
     opponent: string,
     playerColor: Color,
     gameResult: "win" | "loss" | "draw",
+    timeClass: string,
+}
+
+const PUZZLE_CACHE_VERSION = 1
+
+function puzzleCacheKey(url: string, depth: number) {
+    return `puzzles:v${PUZZLE_CACHE_VERSION}:${depth}:${url}`
+}
+
+export async function getCachedPuzzles(url: string, depth: number): Promise<Puzzle[] | null> {
+    const cached = await cacheGet<Puzzle[]>(puzzleCacheKey(url, depth))
+    return Array.isArray(cached) ? cached : null
+}
+
+export async function saveCachedPuzzles(url: string, depth: number, puzzles: Puzzle[]) {
+    return cacheSet(puzzleCacheKey(url, depth), puzzles)
 }
 
 const KIND_LABEL: Record<PuzzleKind, string> = {
@@ -256,6 +273,7 @@ export async function analyzeGamePuzzles(
             opponent,
             playerColor,
             gameResult: result,
+            timeClass: game.timeClass,
         })
     }
 

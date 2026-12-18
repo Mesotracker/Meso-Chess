@@ -1,4 +1,5 @@
 import { Chess } from "chess.js"
+import { cacheGet, cacheSet } from "./cache"
 import { getRatingLabel } from "./ratings"
 import { isSacrifice, parsePGN } from "./stockfish"
 import { PIECE_VALUES } from "./tactics"
@@ -8,6 +9,21 @@ import type { move as EngineMove, openings } from "./stockfish"
 // A single game is small, so a low depth keeps the scan quick while still
 // catching the tactics that create great moves and brilliants.
 export const BRILLIANT_FINDER_DEPTH = 8
+
+const BRILLIANT_CACHE_VERSION = 1
+
+function brilliantCacheKey(url: string, depth: number) {
+    return `brilliants:v${BRILLIANT_CACHE_VERSION}:${depth}:${url}`
+}
+
+export async function getCachedBrilliantScan(url: string, depth: number): Promise<BrilliantScanResult | null> {
+    const cached = await cacheGet<BrilliantScanResult>(brilliantCacheKey(url, depth))
+    return cached && Array.isArray(cached.events) ? cached : null
+}
+
+export async function saveCachedBrilliantScan(url: string, depth: number, result: BrilliantScanResult) {
+    return cacheSet(brilliantCacheKey(url, depth), result)
+}
 
 export type BrilliantEventKind = "great" | "brilliant" | "missedGreat" | "missedBrilliant"
 

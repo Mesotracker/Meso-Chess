@@ -122,13 +122,34 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
         return moveNumber / maxNumber
     }
 
+    function handleKeyDown(e: React.KeyboardEvent<SVGSVGElement>) {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        const target = Math.min(Math.max(moveNumber + (e.key === 'ArrowRight' ? 1 : -1), 0), totalMoves)
+        if (target === moveNumber) return
+        setAnimation(Math.abs(moveNumber - target) === 1)
+        setForward(target > moveNumber)
+        setMoveNumber(target)
+    }
+
     const lastBookMove = getLastBookMove(moves)
     const currentRating = moves[moveNumber]?.moveRating
     const strokeColor = currentRating && currentRating !== 'forced' ? importantCssVar(currentRating) : 'foregroundGrey'
     const hasChartPath = totalMoves > 0
 
     return (
-        <svg onClick={changeMoveNumber} onMouseMove={hoverMove} onMouseLeave={() => setHoveredMove(NaN)} width={size.width} height={size.height} className="bg-evaluationBarBlack rounded-borderRoundness">
+        <svg
+            onClick={changeMoveNumber}
+            onMouseMove={hoverMove}
+            onMouseLeave={() => setHoveredMove(NaN)}
+            onKeyDown={handleKeyDown}
+            tabIndex={0}
+            role="img"
+            aria-label="Game evaluation chart. Click to jump to a move, or use left and right arrow keys."
+            width={size.width}
+            height={size.height}
+            className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted"
+        >
             {hasChartPath ? (
                 <path fill="#ffffff"
                     d={`M 0 ${size.height * 0.5} ${moves.map((move, moveNumber) => {

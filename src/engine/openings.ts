@@ -1,4 +1,5 @@
 import { Chess } from "chess.js"
+import { performanceRatingFromScore, scoreConfidenceInterval } from "./ratingStats"
 import type { openings } from "./stockfish"
 import type { ReportGamePreview } from "./playerReport"
 
@@ -32,6 +33,15 @@ export interface OpeningStat {
     opponentRating: number | null,
     lastPlayed: number,
     lastGameUrl: string,
+    performance: number | null,
+    confidence: { low: number, high: number } | null,
+    recentGames: number,
+    recentScore: number | null,
+}
+
+export interface OpeningFilters {
+    timeClass?: string,
+    ratedOnly?: boolean,
 }
 
 export interface OpeningRecord {
@@ -75,6 +85,7 @@ export interface OpeningExplorerResult {
     unmatched: number,
     games: PlayedOpening[],
     stats: OpeningStat[],
+    families: OpeningStat[],
     records: { w: OpeningRecord, b: OpeningRecord },
     recommendations: OpeningRecommendation[],
 }
@@ -127,6 +138,24 @@ export function createOpeningBookIndex(book: openings): OpeningBookIndex {
     }
 
     return { byPosition, positionsByName, allNames: Array.from(positionsByName.keys()) }
+}
+
+const indexCache = new WeakMap<openings, OpeningBookIndex>()
+
+// The book is large and does not change while the page is open, so build its
+// lookup index once and reuse it across games and analyses.
+export function getOpeningBookIndex(book: openings): OpeningBookIndex {
+    const cached = indexCache.get(book)
+    if (cached) return cached
+
+    const index = createOpeningBookIndex(book)
+    indexCache.set(book, index)
+    return index
+}
+
+export function openingFamily(name: string) {
+    const colon = name.indexOf(":")
+    return colon > 0 ? name.slice(0, colon).trim() : name
 }
 
 function openingTheme(name: string) {
@@ -236,26 +265,33 @@ export function buildOpeningRecommendations(stats: OpeningStat[], index: Opening
 
         const playedByColor = new Set(stats.filter(entry => entry.color === color).map(entry => entry.name))
         const theme = new Set(openingTheme(best.name))
+        const bestPositions = index.positionsByName.get(best.name) ?? new Set<string>()
 
-        // A suggestion must share a real opening word with the best line and
-        // add one word of its own, so a rewritten name for the same line is
-        // not offered as something new. The family alone is too broad:
-        // "Queen's Pawn" also holds the London, so it cannot pick the line.
+        // Prefer a line that continues from the book positions of the best
+        // line, then lines that share its opening words. It must add at least
+        // one book position and one position the player has not reached yet.
         const candidate = index.allNames
+            .filter(name => name !== best.name && !playedByColor.has(name))
             .map(name => {
                 const words = openingTheme(name)
+                const positions = index.positionsByName.get(name) ?? new Set<string>()
                 return {
                     name,
-                    hits: words.filter(word => theme.has(word)).length,
-                    addsWord: words.some(word => !theme.has(word)),
+                    words,
+                    sharedPositions: Array.from(positions).filter(position => bestPositions.has(position)).length,
+                    addsPosition: Array.from(positions).some(position => !bestPositions.has(position)),
                 }
             })
-            .filter(entry => entry.hits > 0 && entry.addsWord && !playedByColor.has(entry.name))
+            .map(entry => ({
+                ...entry,
+                hits: entry.words.filter(word => theme.has(word)).length,
+            }))
+            .filter(entry => entry.sharedPositions > 0 && entry.addsPosition && entry.hits > 0)
             .filter(entry => {
                 const positions = index.positionsByName.get(entry.name)
-                return !positions || !Array.from(positions).some(position => seenPositions[color].has(position))
+                return !positions || Array.from(positions).some(position => !seenPositions[color].has(position))
             })
-            .sort((a, b) => b.hits - a.hits || a.name.length - b.name.length || a.name.localeCompare(b.name))[0]?.name
+            .sort((a, b) => b.sharedPositions - a.sharedPositions || b.hits - a.hits || a.name.length - b.name.length || a.name.localeCompare(b.name))[0]?.name
 
         if (candidate) {
             ideas.push({
@@ -303,14 +339,84 @@ export function buildOpeningRecommendations(stats: OpeningStat[], index: Opening
     return [...keeps, ...ideas, ...retries, ...reviews]
 }
 
-export function analyzeOpenings(games: ReportGamePreview[], book: openings, username: string): OpeningExplorerResult {
-    const index = createOpeningBookIndex(book)
+function enrichStats(stats: OpeningStat[], played: PlayedOpening[], familyMode: boolean): OpeningStat[] {
+    return stats.map(stat => {
+        const matching = played
+            .filter(game => game.color === stat.color && (familyMode ? openingFamily(game.name) === stat.name : game.name === stat.name))
+            .sort((a, b) => b.endTime - a.endTime)
+        const recent = matching.slice(0, 10)
+        const recentWins = recent.filter(game => game.result === "win").length
+        const recentDraws = recent.filter(game => game.result === "draw").length
+
+        return {
+            ...stat,
+            performance: stat.opponentRating !== null ? performanceRatingFromScore(stat.opponentRating, stat.score) : null,
+            confidence: scoreConfidenceInterval(stat.score, stat.games),
+            recentGames: recent.length,
+            recentScore: recent.length ? scoreOf(recentWins, recentDraws, recent.length) : null,
+        }
+    })
+}
+
+function buildFamilyStats(played: PlayedOpening[]): OpeningStat[] {
+    const seen = new Map<string, MutableOpeningStat>()
+
+    for (const game of played) {
+        const name = openingFamily(game.name)
+        const key = `${game.color}:${name}`
+        let stat = seen.get(key)
+
+        if (!stat) {
+            stat = { name, color: game.color, games: 0, wins: 0, draws: 0, losses: 0, opponentRatingTotal: 0, lastPlayed: 0, lastGameUrl: game.url }
+            seen.set(key, stat)
+        }
+
+        stat.games++
+        if (game.result === "win") stat.wins++
+        else if (game.result === "draw") stat.draws++
+        else stat.losses++
+        stat.opponentRatingTotal += game.opponentRating
+
+        if (game.endTime >= stat.lastPlayed) {
+            stat.lastPlayed = game.endTime
+            stat.lastGameUrl = game.url
+        }
+    }
+
+    return Array.from(seen.values())
+        .map(stat => ({
+            name: stat.name,
+            color: stat.color,
+            games: stat.games,
+            wins: stat.wins,
+            draws: stat.draws,
+            losses: stat.losses,
+            score: scoreOf(stat.wins, stat.draws, stat.games),
+            opponentRating: stat.games ? Math.round(stat.opponentRatingTotal / stat.games) : null,
+            lastPlayed: stat.lastPlayed,
+            lastGameUrl: stat.lastGameUrl,
+            performance: null,
+            confidence: null,
+            recentGames: 0,
+            recentScore: null,
+        }))
+        .sort(compareStats)
+}
+
+export function analyzeOpenings(games: ReportGamePreview[], book: openings, username: string, filters?: OpeningFilters): OpeningExplorerResult {
+    const index = getOpeningBookIndex(book)
     const player = username.trim().toLowerCase()
     const seen = new Map<string, MutableOpeningStat>()
     const played: PlayedOpening[] = []
     const seenPositions = { w: new Set<string>(), b: new Set<string>() }
 
-    for (const game of games) {
+    const filteredGames = games.filter(game => {
+        if (filters?.ratedOnly && !game.rated) return false
+        if (filters?.timeClass && filters.timeClass !== "all" && game.timeClass !== filters.timeClass) return false
+        return true
+    })
+
+    for (const game of filteredGames) {
         const isWhite = game.white.name.toLowerCase() === player
         const isBlack = game.black.name.toLowerCase() === player
 
@@ -365,27 +471,37 @@ export function analyzeOpenings(games: ReportGamePreview[], book: openings, user
         }
     }
 
-    const stats: OpeningStat[] = Array.from(seen.values())
-        .map(stat => ({
-            name: stat.name,
-            color: stat.color,
-            games: stat.games,
-            wins: stat.wins,
-            draws: stat.draws,
-            losses: stat.losses,
-            score: scoreOf(stat.wins, stat.draws, stat.games),
-            opponentRating: stat.games ? Math.round(stat.opponentRatingTotal / stat.games) : null,
-            lastPlayed: stat.lastPlayed,
-            lastGameUrl: stat.lastGameUrl,
-        }))
-        .sort(compareStats)
+    const stats: OpeningStat[] = enrichStats(
+        Array.from(seen.values())
+            .map(stat => ({
+                name: stat.name,
+                color: stat.color,
+                games: stat.games,
+                wins: stat.wins,
+                draws: stat.draws,
+                losses: stat.losses,
+                score: scoreOf(stat.wins, stat.draws, stat.games),
+                opponentRating: stat.games ? Math.round(stat.opponentRatingTotal / stat.games) : null,
+                lastPlayed: stat.lastPlayed,
+                lastGameUrl: stat.lastGameUrl,
+                performance: null,
+                confidence: null,
+                recentGames: 0,
+                recentScore: null,
+            }))
+            .sort(compareStats),
+        played,
+        false
+    )
+    const families = enrichStats(buildFamilyStats(played), played, true)
 
     return {
-        sampled: games.length,
+        sampled: filteredGames.length,
         recognized: played.length,
-        unmatched: games.length - played.length,
+        unmatched: filteredGames.length - played.length,
         games: played,
         stats,
+        families,
         records: { w: summarizeRecord(played, "w"), b: summarizeRecord(played, "b") },
         recommendations: buildOpeningRecommendations(stats, index, seenPositions),
     }
