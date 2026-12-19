@@ -1,3 +1,4 @@
+import { Chess } from "chess.js"
 import { cacheDelete, cacheGet, cacheSet } from "./cache"
 import { avg, evalToWhiteWinProbability, getAccuracyModel, MIN_RATED_MOVES } from "./accuracy"
 import { getRatingLabel } from "./ratings"
@@ -379,6 +380,28 @@ function cleanComment(value: string | undefined) {
     return value.replace(/[{}]/g, "").replace(/\s+/g, " ").trim()
 }
 
+function formatMoveAnnotations(current: move, bestBefore?: string) {
+    const annotations: string[] = []
+
+    if (current.mateInWhite !== null && current.mateInWhite !== undefined && current.mateInWhite !== 0) {
+        annotations.push(`[%eval #${current.mateInWhite}]`)
+    } else if (current.whiteEval !== null && current.whiteEval !== undefined && Number.isFinite(current.whiteEval)) {
+        const sign = current.whiteEval < 0 ? "-" : ""
+        annotations.push(`[%eval ${sign}${Math.abs(current.whiteEval).toFixed(2)}]`)
+    }
+
+    const label = current.moveRating ? getRatingLabel(current.moveRating) : ""
+    const comment = cleanComment(current.comment)
+    const text = [label, comment].filter(Boolean).join(": ")
+    if (text) annotations.push(text)
+
+    if (bestBefore && bestBefore !== current.san && current.moveRating && ["critical", "blunder", "mistake", "basic", "good"].includes(current.moveRating)) {
+        annotations.push(`Best was ${bestBefore}`)
+    }
+
+    return annotations.length ? `{ ${annotations.join("; ").replace(/[{}]/g, "")} }` : ""
+}
+
 export function buildAnnotatedPgn(pgn: string, moves: move[], metadata?: GameMetadata) {
     const headers: { name: string, value: string }[] = []
     const headerPattern = /^\[([A-Za-z0-9_]+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm
@@ -415,31 +438,123 @@ export function buildAnnotatedPgn(pgn: string, moves: move[], metadata?: GameMet
         if (index % 2 === 1) body.push(`${Math.ceil(index / 2)}. ${current.san}`)
         else body.push(current.san)
 
-        const annotations: string[] = []
-
-        if (current.mateInWhite !== null && current.mateInWhite !== undefined && current.mateInWhite !== 0) {
-            annotations.push(`[%eval #${current.mateInWhite}]`)
-        } else if (current.whiteEval !== null && current.whiteEval !== undefined && Number.isFinite(current.whiteEval)) {
-            const sign = current.whiteEval < 0 ? "-" : ""
-            annotations.push(`[%eval ${sign}${Math.abs(current.whiteEval).toFixed(2)}]`)
-        }
-
-        const label = current.moveRating ? getRatingLabel(current.moveRating) : ""
-        const comment = cleanComment(current.comment)
-        const text = [label, comment].filter(Boolean).join(": ")
-        if (text) annotations.push(text)
-
-        const bestBefore = moves[index - 1]?.bestMoveSan
-        if (bestBefore && bestBefore !== current.san && current.moveRating && ["critical", "blunder", "mistake", "basic", "good"].includes(current.moveRating)) {
-            annotations.push(`Best was ${bestBefore}`)
-        }
-
-        if (annotations.length) body.push(`{ ${annotations.join("; ").replace(/[{}]/g, "")} }`)
+        const annotation = formatMoveAnnotations(current, moves[index - 1]?.bestMoveSan)
+        if (annotation) body.push(annotation)
     }
 
     const headerText = headers.map(header => `[${header.name} "${escapeHeaderValue(header.value)}"]`).join("\n")
     const resultText = metadata?.result || headerResult || "*"
     const moveText = `${body.join(" ")}${body.length ? " " : ""}${resultText}`.trim()
+
+    return `${headerText}\n\n${moveText}\n`
+}
+
+export interface SandboxPgnInput {
+    sourceFormat: "pgn" | "fen",
+    sourcePgn: string,
+    baseMoves: move[],
+    baseIndex: number,
+    sandboxMoves: move[],
+    players: ReviewPlayer[],
+}
+
+const STANDARD_START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+function startPositionKey(fen: string) {
+    return fen.split(" ").slice(0, 4).join(" ")
+}
+
+// Builds one PGN line: the game up to the sandbox start, then the sandbox moves.
+export function buildSandboxPgn({ sourceFormat, sourcePgn, baseMoves, baseIndex, sandboxMoves, players }: SandboxPgnInput) {
+    let startFen = baseMoves[0]?.fen || STANDARD_START_FEN
+    try {
+        new Chess(startFen)
+    } catch {
+        startFen = STANDARD_START_FEN
+    }
+
+    const prefix = baseMoves.slice(0, Math.min(baseMoves.length, Math.max(0, baseIndex) + 1))
+    const lineMoves = [...prefix, ...sandboxMoves]
+
+    let sandboxResult: result = "*"
+    const lastFen = lineMoves[lineMoves.length - 1]?.fen
+    if (lastFen) {
+        try {
+            const finalPosition = new Chess(lastFen)
+            if (finalPosition.isCheckmate()) sandboxResult = finalPosition.turn() === "w" ? "0-1" : "1-0"
+            else if (finalPosition.isDraw()) sandboxResult = "1/2-1/2"
+        } catch {
+            sandboxResult = "*"
+        }
+    }
+
+    const headers: { name: string, value: string }[] = []
+
+    if (sourceFormat === "pgn") {
+        const headerPattern = /^\[([A-Za-z0-9_]+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm
+        let match: RegExpExecArray | null
+
+        while ((match = headerPattern.exec(sourcePgn))) {
+            const name = match[1]
+            if (name === "Result" || name === "SetUp" || name === "FEN") continue
+            headers.push({ name, value: match[2] })
+        }
+    }
+
+    if (!headers.length) {
+        headers.push(
+            { name: "Event", value: "Meso Chess sandbox" },
+            { name: "Site", value: "?" },
+            { name: "Date", value: "????.??.??" },
+            { name: "Round", value: "?" },
+        )
+    }
+
+    if (!headers.some(header => header.name === "White")) {
+        headers.push({ name: "White", value: players?.[0]?.name || "White" })
+    }
+    if (!headers.some(header => header.name === "Black")) {
+        headers.push({ name: "Black", value: players?.[1]?.name || "Black" })
+    }
+
+    if (startPositionKey(startFen) !== startPositionKey(STANDARD_START_FEN)) {
+        headers.push({ name: "SetUp", value: "1" }, { name: "FEN", value: startFen })
+    }
+
+    headers.push({ name: "Result", value: sandboxResult })
+
+    const fields = startFen.split(" ")
+    const startTurn = fields[1] === "b" ? "b" : "w"
+    const startFullMove = Math.max(1, Number.parseInt(fields[5] ?? "1", 10) || 1)
+
+    const body: string[] = []
+    let whiteMoveNumber: number | null = null
+
+    for (let index = 1; index < lineMoves.length; index++) {
+        const current = lineMoves[index]
+        if (!current?.san) continue
+
+        const ply = index - 1
+        const isWhite = startTurn === "w" ? ply % 2 === 0 : ply % 2 === 1
+        const turnOffset = startTurn === "w" ? ply : ply + 1
+        const moveNumber = startFullMove + Math.floor(turnOffset / 2)
+
+        if (isWhite) {
+            body.push(`${moveNumber}. ${current.san}`)
+            whiteMoveNumber = moveNumber
+        } else if (whiteMoveNumber === moveNumber) {
+            body.push(current.san)
+            whiteMoveNumber = null
+        } else {
+            body.push(`${moveNumber}... ${current.san}`)
+        }
+
+        const annotation = formatMoveAnnotations(current, lineMoves[index - 1]?.bestMoveSan)
+        if (annotation) body.push(annotation)
+    }
+
+    const headerText = headers.map(header => `[${header.name} "${escapeHeaderValue(header.value)}"]`).join("\n")
+    const moveText = `${body.join(" ")}${body.length ? " " : ""}${sandboxResult}`
 
     return `${headerText}\n\n${moveText}\n`
 }

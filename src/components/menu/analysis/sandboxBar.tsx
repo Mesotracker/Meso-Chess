@@ -1,9 +1,10 @@
 "use client"
 
-import { useContext } from "react"
+import { useContext, useEffect, useMemo, useState } from "react"
 import { Chess, WHITE } from "chess.js"
 import { AnalyzeContext } from "@/context/analyze"
 import { RATING_META } from "@/engine/ratings"
+import { buildSandboxPgn } from "@/engine/gameReview"
 import RatingSVG from "@/components/svg/rating"
 
 function plyLabel(ply: number) {
@@ -13,7 +14,7 @@ function plyLabel(ply: number) {
 function buttonClass(primary: boolean) {
     return primary
         ? "bg-backgroundBoxBoxHighlighted hover:bg-backgroundBoxBoxHighlightedHover text-black font-extrabold text-xs px-3 py-1.5 rounded-borderRoundness transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-        : "bg-backgroundBoxBox hover:bg-backgroundBoxBoxHover text-foreground font-bold text-xs px-3 py-1.5 rounded-borderRoundness transition-colors"
+        : "bg-backgroundBoxBox hover:bg-backgroundBoxBoxHover text-foreground font-bold text-xs px-3 py-1.5 rounded-borderRoundness transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 }
 
 export default function SandboxPanel() {
@@ -23,6 +24,7 @@ export default function SandboxPanel() {
     const [suggesting] = analyzeContext.suggesting
     const [analyzingMove] = analyzeContext.analyzingMove
     const [customLine] = analyzeContext.customLine
+    const [data] = analyzeContext.data
     const [game] = analyzeContext.game
     const [moveNumber] = analyzeContext.moveNumber
     const [players] = analyzeContext.players
@@ -31,8 +33,28 @@ export default function SandboxPanel() {
     const [, setReturnedToNormalGame] = analyzeContext.returnedToNormalGame
     const [, setAnimation] = analyzeContext.animation
 
+    const [showExport, setShowExport] = useState(false)
+    const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle")
+
     const moves = customLine.moves
     const attempt = moves[0]
+
+    const sandboxPgn = useMemo(() => {
+        if (!sandbox || moves.length === 0) return ""
+        return buildSandboxPgn({
+            sourceFormat: data.format,
+            sourcePgn: data.string,
+            baseMoves: game,
+            baseIndex: moveNumber,
+            sandboxMoves: moves,
+            players,
+        })
+    }, [sandbox, moves, data, game, moveNumber, players])
+
+    useEffect(() => {
+        setShowExport(false)
+        setCopyStatus("idle")
+    }, [sandbox, moves.length])
 
     const current = customLine.moveNumber >= 0 ? customLine.moves[customLine.moveNumber] : game[moveNumber]
 
@@ -51,6 +73,18 @@ export default function SandboxPanel() {
         setAnimation(false)
         setReturnedToNormalGame(null)
         setCustomLine({ moveNumber: -1, moves: [], arrows: {} })
+    }
+
+    async function copyPgn() {
+        if (!sandboxPgn) return
+
+        try {
+            await navigator.clipboard.writeText(sandboxPgn)
+            setCopyStatus("copied")
+        } catch {
+            setCopyStatus("failed")
+        }
+        setTimeout(() => setCopyStatus("idle"), 2000)
     }
 
     if (!sandbox) {
@@ -78,9 +112,33 @@ export default function SandboxPanel() {
                     <button type="button" onClick={() => analyzeContext.sandboxActions.current.suggest()} disabled={!canSuggest || suggesting || analyzingMove} className={buttonClass(true)}>
                         {suggesting ? "Thinking…" : "Suggest next move"}
                     </button>
+                    <button type="button" onClick={() => { setShowExport(true); setCopyStatus("idle") }} disabled={!sandboxPgn} className={buttonClass(false)}>Export sandbox</button>
                     <button type="button" onClick={() => analyzeContext.sandboxActions.current.exit()} className={buttonClass(false)}>Exit sandbox</button>
                 </div>
             </div>
+
+            {showExport && sandboxPgn ? (
+                <div className="bg-backgroundBoxBox rounded-borderRoundness px-2.5 py-2 flex flex-col gap-1.5">
+                    <div className="flex flex-row items-center justify-between gap-2">
+                        <span className="text-[11px] uppercase tracking-wide font-bold text-foregroundGrey">Sandbox PGN</span>
+                        <button type="button" onClick={() => setShowExport(false)} className="text-[11px] font-bold text-foregroundGrey hover:text-foregroundHighlighted transition-colors">Close</button>
+                    </div>
+                    <textarea
+                        readOnly
+                        value={sandboxPgn}
+                        rows={6}
+                        spellCheck={false}
+                        onFocus={event => event.currentTarget.select()}
+                        className="w-full resize-y rounded-borderRoundness bg-backgroundBox px-2 py-1.5 text-[11px] leading-snug font-mono text-foreground outline-none"
+                    />
+                    <div className="flex flex-row flex-wrap items-center gap-2">
+                        <button type="button" onClick={copyPgn} className={buttonClass(true)}>
+                            {copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy failed" : "Copy PGN"}
+                        </button>
+                        {copyStatus === "failed" ? <span className="text-[11px] text-foregroundGrey">Select the text and copy it manually.</span> : ""}
+                    </div>
+                </div>
+            ) : ""}
 
             {retryMoment ? (
                 <div className="bg-backgroundBoxBox rounded-borderRoundness px-2.5 py-2 flex flex-col gap-1">
