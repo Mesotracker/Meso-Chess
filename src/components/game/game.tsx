@@ -129,6 +129,7 @@ export default function Game() {
     const dragRef = useRef(drag)
 
     const engineWorkerRef = useRef<Worker | null>(null)
+    const engineWaitersRef = useRef<((worker: Worker | null) => void)[]>([])
 
     const analyzingMoveRef = useRef<boolean>(analyzingMove)
 
@@ -177,39 +178,80 @@ export default function Game() {
         }
     }, [])
 
+    function waitForEngine() {
+        if (engineWorkerRef.current) return Promise.resolve(engineWorkerRef.current)
+        return new Promise<Worker | null>(resolve => {
+            engineWaitersRef.current.push(resolve)
+        })
+    }
+
     useEffect(() => {
-        if (!wasmThreadsSupported()) {
-            if (!wasmSupported()) {
-                // Web Assembly not Supported
-                pushPageWarning(setErrors, NOT_SUPPORTED_WASM_WARNING[0], NOT_SUPPORTED_WASM_WARNING[1])
-                engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish-asm.js`)
+        let cancelled = false
+        let started = false
+        let stockfish: Worker | null = null
+        let errorTimeout: ReturnType<typeof setTimeout> | undefined
+        let startTimer: ReturnType<typeof setTimeout> | undefined
+
+        function startEngine() {
+            if (cancelled || started) return
+            started = true
+
+            if (!wasmThreadsSupported()) {
+                if (!wasmSupported()) {
+                    // Web Assembly not Supported
+                    pushPageWarning(setErrors, NOT_SUPPORTED_WASM_WARNING[0], NOT_SUPPORTED_WASM_WARNING[1])
+                    engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish-asm.js`)
+                } else {
+                    // Web Assembly Threads not Supported
+                    // pushPageWarning(setErrors, NOT_SUPPORTED_WASM_THREADS_WARNING[0], NOT_SUPPORTED_WASM_THREADS_WARNING[1])
+                    engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish-single.js`)
+                }
             } else {
-                // Web Assembly Threads not Supported
-                // pushPageWarning(setErrors, NOT_SUPPORTED_WASM_THREADS_WARNING[0], NOT_SUPPORTED_WASM_THREADS_WARNING[1])
-                engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish-single.js`)
+                // Supported
+                engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish.js`)
             }
-        } else {
-            // Supported
-            engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish.js`)
+
+            stockfish = engineWorkerRef.current
+            if (!stockfish) return
+
+            // Many small threads make phones hot and can slow the search down.
+            // Two threads keep mobile smooth while a desktop can use more.
+            const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+            const threads = Math.max(1, Math.min(navigator.hardwareConcurrency ?? 1, isMobile ? 2 : 4))
+            const hash = Math.min(isMobile ? 64 : 256, Math.floor(getAproxMemory() / 8))
+
+            errorTimeout = setTimeout(() => pushPageError(setErrors, 'The browser is having some troubles loading Stockfish', "If the app doesn't work properly try restarting the browser."), 15000)
+            prepareStockfish(stockfish, threads, hash)
+                .then(() => clearTimeout(errorTimeout))
+                .catch(() => {})
+
+            const waiters = engineWaitersRef.current
+            engineWaitersRef.current = []
+            waiters.forEach(resolve => resolve(stockfish))
         }
 
-        const stockfish = engineWorkerRef.current
+        function scheduleStart() {
+            startTimer = setTimeout(startEngine, 300)
+        }
 
-        // Many small threads make phones hot and can slow the search down.
-        // Two threads keep mobile smooth while a desktop can use more.
-        const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
-        const threads = Math.max(1, Math.min(navigator.hardwareConcurrency ?? 1, isMobile ? 2 : 4))
-        const hash = Math.min(isMobile ? 64 : 256, Math.floor(getAproxMemory() / 8))
-
-        const errorTimeout = setTimeout(() => pushPageError(setErrors, 'The browser is having some troubles loading Stockfish', "If the app doesn't work properly try restarting the browser."), 15000);
-        prepareStockfish(stockfish, threads, hash)
-            .then(() => clearTimeout(errorTimeout))
-            .catch(() => {})
+        if (document.readyState === 'complete') {
+            scheduleStart()
+        } else {
+            window.addEventListener('load', scheduleStart, { once: true })
+        }
 
         return () => {
+            cancelled = true
+            clearTimeout(startTimer)
             clearTimeout(errorTimeout)
-            if (engineWorkerRef.current === stockfish) engineWorkerRef.current = null
-            stockfish.terminate()
+            window.removeEventListener('load', scheduleStart)
+            if (stockfish) {
+                if (engineWorkerRef.current === stockfish) engineWorkerRef.current = null
+                stockfish.terminate()
+            }
+            const waiters = engineWaitersRef.current
+            engineWaitersRef.current = []
+            waiters.forEach(resolve => resolve(null))
         }
     }, [])
 
@@ -382,16 +424,20 @@ export default function Game() {
             }
         }
 
-        const stockfish = engineWorkerRef.current
+        const controller = new AbortController()
+        const signal = controller.signal
+        setAnalyzeController(controller)
+
+        const stockfish = engineWorkerRef.current ?? await waitForEngine()
+        if (signal.aborted) {
+            setPageState('default')
+            return
+        }
         if (!stockfish) {
             pushPageError(setErrors, 'Error analyzing game', 'The engine is not ready. Reload the page and try again.')
             setPageState('default')
             return
         }
-
-        const controller = new AbortController()
-        const signal = controller.signal
-        setAnalyzeController(controller)
 
         let applied = false
 
@@ -526,8 +572,11 @@ export default function Game() {
                     return
                 }
 
-                const stockfish = engineWorkerRef.current
-                if (!stockfish) return
+                const stockfish = engineWorkerRef.current ?? await waitForEngine()
+                if (!stockfish) {
+                    reject(new Error('canceled'))
+                    return
+                }
 
                 let chess
                 try {
@@ -707,8 +756,11 @@ export default function Game() {
                 signal.removeEventListener('abort', handleAbort)
             }
 
-            const stockfish = engineWorkerRef.current
-            if (!stockfish) return
+            const stockfish = engineWorkerRef.current ?? await waitForEngine()
+            if (!stockfish) {
+                reject(new Error('canceled'))
+                return
+            }
 
             const chess = new Chess(previousFen)
             const move = chess.move(movement)
@@ -767,7 +819,7 @@ export default function Game() {
         }
         if (chess.isGameOver()) return
 
-        const stockfish = engineWorkerRef.current
+        const stockfish = engineWorkerRef.current ?? await waitForEngine()
         if (!stockfish) return
 
         const session = sandboxSessionRef.current
