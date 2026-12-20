@@ -18,6 +18,7 @@ import {
 import { RATING_META } from "@/engine/ratings"
 import type { moveRating } from "@/engine/ratings"
 import DepthComparison from "./depthComparison"
+import SkillStudy from "./skillStudy"
 
 const WIDTH = 560
 const HEIGHT = 210
@@ -88,15 +89,19 @@ function ChartCard(props: { title: string, caption: string, children: React.Reac
     )
 }
 
-export default function RatingMethodology(props: { className?: string, username?: string }) {
-    const { className = "", username } = props
+export default function RatingMethodology(props: { className?: string, username?: string, skillBandId?: string, showSkillStudy?: boolean }) {
+    const { className = "", username, skillBandId, showSkillStudy = false } = props
 
     return (
         <details className={`bg-backgroundBox rounded-borderRoundness p-4 group ${className}`}>
             <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden flex flex-row flex-wrap justify-between items-center gap-2">
                 <div className="min-w-0">
                     <h2 className="font-extrabold text-lg text-foreground">Rating methodology</h2>
-                    <p className="text-xs text-foregroundGrey">How accuracy becomes a game rating, how much to trust it, and where the numbers come from.</p>
+                    <p className="text-xs text-foregroundGrey">
+                        {showSkillStudy
+                            ? "How accuracy becomes a game rating, how much to trust it, where the numbers come from, and how the skill index maps to chess levels."
+                            : "How accuracy becomes a game rating, how much to trust it, and where the numbers come from."}
+                    </p>
                 </div>
                 <span className="text-sm font-bold text-backgroundBoxBoxHighlightedHover whitespace-nowrap">
                     <span className="group-open:hidden">Show graphs →</span>
@@ -244,6 +249,8 @@ export default function RatingMethodology(props: { className?: string, username?
                         </ul>
                     </div>
                 </div>
+
+                {showSkillStudy ? <SkillStudy currentBandId={skillBandId} /> : ""}
             </div>
         </details>
     )

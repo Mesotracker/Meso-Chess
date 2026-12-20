@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { SkillPoint } from "@/engine/skillIndex"
-import { formatSkillAxis, formatSkillIndex } from "@/engine/skillIndex"
+import { formatSkillAxis, formatSkillIndex, SKILL_INDEX_FORMULA_TEXT, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import { formatReportDate } from "./format"
 
 const HEIGHT = 210
@@ -109,11 +109,11 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
     const active = points[activeIndex]
 
     const activeLabel = active
-        ? `${formatReportDate(active.time)} · vs ${active.opponent} · skill ${formatSkillIndex(active.index)} (${active.level.label})`
+        ? `${formatReportDate(active.time)} · skill ${formatSkillIndex(active.index)} (${active.level.label}) · ${active.gamesThatDay} ${active.gamesThatDay === 1 ? "game" : "games"} that day`
         : "Oldest to newest"
 
     const activeDetail = active
-        ? `${active.games} ${active.games === 1 ? "game" : "games"} · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${active.meanAccuracy.toFixed(1)}% avg · ${active.elo} Elo · ${active.greatMoves} great · ${active.brilliants} brilliant`
+        ? `${active.games} ${active.games === 1 ? "game" : "games"} in last ${SKILL_WINDOW_DAYS} days · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${(active.meanAccuracy * 100).toFixed(1)}% avg · ${active.elo} Elo · ${active.greatMoves} great · ${active.brilliants} brilliant`
         : ""
 
     return (
@@ -123,7 +123,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                Cumulative skill index by game: (ln((Elo × wins × mean accuracy)²) × great moves × brilliants − 4) × 5. A loss adds no win and no penalty in the formula, so it only moves the rolling Elo and accuracy.
+                Skill index for each day with rated games, recalculated from the last {SKILL_WINDOW_DAYS} days: {SKILL_INDEX_FORMULA_TEXT}. Mean accuracy is a 0–1 fraction. Old games leave the window, so the index does not compound.
             </p>
             {hasTrend ? (
                 <>
@@ -134,7 +134,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                             tabIndex={0}
                             className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted"
                             role="img"
-                            aria-label={`Skill index over time across ${points.length} games. ${activeLabel}. Use left and right arrow keys to move through games.`}
+                            aria-label={`Skill index over time across ${points.length} active days. ${activeLabel}. Use left and right arrow keys to move through days.`}
                             onMouseMove={hoverPoint}
                             onMouseLeave={() => setHovered(null)}
                             onClick={hoverPoint}
@@ -158,7 +158,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
 
                                 return (
                                     <circle
-                                        key={`${point.url}-${point.time}`}
+                                        key={point.dayKey}
                                         cx={getX(point, index)}
                                         cy={getY(point.index)}
                                         r={isActive ? 5 : 3}
@@ -166,7 +166,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                                         stroke={isActive ? "var(--foreground)" : "var(--evaluationBarBlack)"}
                                         strokeWidth={isActive ? 2 : 1}
                                     >
-                                        <title>{`${formatReportDate(point.time)} · vs ${point.opponent}: skill ${formatSkillIndex(point.index)} (${point.level.label})`}</title>
+                                        <title>{`${formatReportDate(point.time)}: skill ${formatSkillIndex(point.index)} (${point.level.label}) · ${point.gamesThatDay} ${point.gamesThatDay === 1 ? "game" : "games"} that day`}</title>
                                     </circle>
                                 )
                             })}
@@ -189,7 +189,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                 </>
             ) : (
                 <div className="h-[150px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">
-                    Play at least two ratable games in this range to plot skill over time.
+                    Play rated games on at least two days in this range to plot skill over time.
                 </div>
             )}
         </div>

@@ -1,7 +1,9 @@
-// Skill index for the player report. The formula is fixed by the product
-// request: ((ln((elo * wins * meanAccuracy)^2) * greatMoves * brilliants) - 4) * 5.
-// It is built from totals over the scanned games. Losses do not subtract wins
-// or bonus moves; they only enter the rolling Elo and accuracy averages.
+// Skill index for the player report.
+// Formula: ((log10((elo * wins * meanAccuracy)^2) * greatMoves * brilliants) - 4) * 5.
+// meanAccuracy is a fraction from 0 to 1 (80% = 0.8). Losses add no wins and
+// no penalty to the formula; they only enter the Elo median and accuracy.
+// The index is recalculated for every day from rated games in the last
+// SKILL_WINDOW_DAYS days, so old games drop out instead of compounding.
 
 export interface SkillLevelBand {
     id: string,
@@ -13,8 +15,8 @@ export interface SkillLevelBand {
     description: string,
 }
 
-// Band boundaries are calibrated for report scans: a normal week of club play
-// with a few great moves and a brilliant lands around Intermediate/Advanced.
+// Band boundaries are calibrated for report windows: an active month of club
+// play with many great moves and a few brilliants lands around Advanced/CM.
 export const SKILL_LEVEL_BANDS: SkillLevelBand[] = [
     { id: "novice", label: "Novice", shortLabel: "Novice", min: 0, max: 250, color: "#9aa0a6", description: "Knows the rules, but misses simple threats and leaves pieces undefended." },
     { id: "beginner", label: "Beginner", shortLabel: "Beginner", min: 250, max: 1000, color: "#5aa9e6", description: "Finds simple tactics and mates. Play still breaks down under pressure." },
@@ -27,13 +29,15 @@ export const SKILL_LEVEL_BANDS: SkillLevelBand[] = [
 ]
 
 export const SKILL_DAILY_MIN_DAYS = 5
+export const SKILL_WINDOW_DAYS = 30
 
-export const SKILL_INDEX_FORMULA = "ln((Elo × wins × mean accuracy)²) × great moves × brilliants"
+export const SKILL_INDEX_FORMULA = "log10((Elo × wins × mean accuracy)²) × great moves × brilliants"
 export const SKILL_INDEX_FORMULA_TEXT = `(${SKILL_INDEX_FORMULA} − 4) × 5`
 
 export interface SkillInputs {
     elo: number,
     wins: number,
+    // Mean accuracy as a fraction from 0 to 1 (80% = 0.8).
     meanAccuracy: number,
     greatMoves: number,
     brilliants: number,
@@ -49,29 +53,24 @@ export interface SkillGameInput {
     ratedMoves: number,
     moveCounts: { great?: number },
     brilliants: { total: number },
-    opponent: string,
-    url: string,
 }
 
 export interface SkillPoint {
+    dayKey: string,
+    dayStart: number,
     time: number,
     index: number,
     level: SkillLevelBand,
     games: number,
+    gamesThatDay: number,
     wins: number,
     elo: number,
     meanAccuracy: number,
     greatMoves: number,
     brilliants: number,
-    opponent: string,
-    url: string,
 }
 
-export interface SkillDailyPoint extends SkillPoint {
-    dayKey: string,
-    dayStart: number,
-    gamesThatDay: number,
-}
+export type SkillDailyPoint = SkillPoint
 
 export interface ReportSkillSummary {
     index: number,
@@ -79,17 +78,22 @@ export interface ReportSkillSummary {
     inputs: SkillInputs,
     games: number,
     history: SkillPoint[],
-    daily: SkillDailyPoint[],
+    daily: SkillPoint[],
 }
 
 export function computeSkillIndex(inputs: SkillInputs) {
-    const product = inputs.elo * inputs.wins * inputs.meanAccuracy
-    const bonus = inputs.greatMoves * inputs.brilliants
+    const { elo, wins, meanAccuracy, greatMoves, brilliants } = inputs
+    const values = [elo, wins, meanAccuracy, greatMoves, brilliants]
 
+    if (!values.every(value => Number.isFinite(value))) return 0
+    if (elo <= 0 || wins <= 0 || meanAccuracy <= 0 || greatMoves <= 0 || brilliants <= 0) return 0
+
+    const product = elo * wins * meanAccuracy
     if (!Number.isFinite(product) || product <= 0) return 0
-    if (!Number.isFinite(bonus) || bonus <= 0) return 0
 
-    const raw = (Math.log(product * product) * bonus - 4) * 5
+    // 2 * log10(product) is log10(product^2) without the overflow risk of squaring.
+    const logTerm = 2 * Math.log10(product)
+    const raw = (logTerm * greatMoves * brilliants - 4) * 5
     if (!Number.isFinite(raw)) return 0
 
     return Math.max(0, raw)
@@ -141,7 +145,7 @@ export function getSkillBandRangeLabel(bandIndex: number) {
     return next ? `${formatSkillIndex(band.min)}–${formatSkillIndex(next.min - 1)}` : `${formatSkillIndex(band.min)}+`
 }
 
-interface RunningSkill {
+interface WindowSkillState {
     elos: number[],
     games: number,
     wins: number,
@@ -151,7 +155,7 @@ interface RunningSkill {
     brilliants: number,
 }
 
-function createRunningSkill(): RunningSkill {
+function createWindowState(): WindowSkillState {
     return { elos: [], games: 0, wins: 0, accuracyWeighted: 0, ratedMoves: 0, greatMoves: 0, brilliants: 0 }
 }
 
@@ -168,6 +172,19 @@ function insertSorted(values: number[], value: number) {
     values.splice(low, 0, value)
 }
 
+function removeSorted(values: number[], value: number) {
+    let low = 0
+    let high = values.length
+
+    while (low < high) {
+        const middle = (low + high) >> 1
+        if (values[middle] < value) low = middle + 1
+        else high = middle
+    }
+
+    if (values[low] === value) values.splice(low, 1)
+}
+
 function medianElo(values: number[]) {
     if (!values.length) return 0
     const middle = Math.floor(values.length / 2)
@@ -175,21 +192,36 @@ function medianElo(values: number[]) {
     return Math.round(median / 25) * 25
 }
 
-function addSkillGame(state: RunningSkill, game: SkillGameInput) {
-    insertSorted(state.elos, game.elo ?? 0)
+function addSkillGame(state: WindowSkillState, game: SkillGameInput) {
+    insertSorted(state.elos, game.elo as number)
     state.games++
     if (game.result === "win") state.wins++
-    state.accuracyWeighted += (game.accuracy ?? 0) * game.ratedMoves
+    state.accuracyWeighted += (game.accuracy as number) * game.ratedMoves
     state.ratedMoves += game.ratedMoves
     state.greatMoves += game.moveCounts.great ?? 0
     state.brilliants += game.brilliants.total
 }
 
-function skillInputs(state: RunningSkill): SkillInputs {
+function removeSkillGame(state: WindowSkillState, game: SkillGameInput) {
+    removeSorted(state.elos, game.elo as number)
+    state.games = Math.max(0, state.games - 1)
+    if (game.result === "win") state.wins = Math.max(0, state.wins - 1)
+    state.accuracyWeighted -= (game.accuracy as number) * game.ratedMoves
+    state.ratedMoves = Math.max(0, state.ratedMoves - game.ratedMoves)
+    state.greatMoves = Math.max(0, state.greatMoves - (game.moveCounts.great ?? 0))
+    state.brilliants = Math.max(0, state.brilliants - game.brilliants.total)
+
+    if (state.ratedMoves === 0) state.accuracyWeighted = 0
+    if (state.accuracyWeighted < 0 && state.accuracyWeighted > -1e-6) state.accuracyWeighted = 0
+}
+
+function skillInputs(state: WindowSkillState): SkillInputs {
+    const percent = state.ratedMoves > 0 ? state.accuracyWeighted / state.ratedMoves : 0
+
     return {
         elo: medianElo(state.elos),
         wins: state.wins,
-        meanAccuracy: state.ratedMoves ? state.accuracyWeighted / state.ratedMoves : 0,
+        meanAccuracy: Math.min(1, Math.max(0, percent / 100)),
         greatMoves: state.greatMoves,
         brilliants: state.brilliants,
     }
@@ -206,30 +238,10 @@ function pad2(value: number) {
     return `${value}`.padStart(2, "0")
 }
 
-export function buildSkillHistory(games: SkillGameInput[]): SkillPoint[] {
-    const rated = ratedSkillGames(games)
-    const state = createRunningSkill()
-
-    return rated.map(game => {
-        addSkillGame(state, game)
-        const inputs = skillInputs(state)
-        const index = computeSkillIndex(inputs)
-
-        return {
-            time: game.endTime,
-            index,
-            level: getSkillLevelBand(index),
-            games: state.games,
-            ...inputs,
-            opponent: game.opponent,
-            url: game.url,
-        }
-    })
-}
-
-// One point per calendar day from the first to the last scanned game. The
-// index at each point uses all games finished up to the end of that day.
-export function buildSkillDailyHistory(games: SkillGameInput[]): SkillDailyPoint[] {
+// One point per calendar day from the first rated game to the last. Each point
+// is recalculated from the rated games in the rolling window that ends on that
+// day, so earlier days never add into later days.
+export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     const rated = ratedSkillGames(games)
     if (!rated.length) return []
 
@@ -237,21 +249,30 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillDailyPoint
     const last = new Date(rated[rated.length - 1].endTime)
     const start = new Date(first.getFullYear(), first.getMonth(), first.getDate())
     const end = new Date(last.getFullYear(), last.getMonth(), last.getDate()).getTime()
-    const state = createRunningSkill()
-    const points: SkillDailyPoint[] = []
-    let cursor = 0
+    const state = createWindowState()
+    const points: SkillPoint[] = []
+    let addIndex = 0
+    let removeIndex = 0
 
     for (const date = new Date(start); date.getTime() <= end; date.setDate(date.getDate() + 1)) {
         const dayStart = date.getTime()
         const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime()
+        const windowStart = new Date(date.getFullYear(), date.getMonth(), date.getDate() - (SKILL_WINDOW_DAYS - 1)).getTime()
         let gamesThatDay = 0
 
-        while (cursor < rated.length) {
-            const game = rated[cursor]
+        while (addIndex < rated.length) {
+            const game = rated[addIndex]
             if (!game || game.endTime >= dayEnd) break
             addSkillGame(state, game)
-            cursor++
-            gamesThatDay++
+            if (game.endTime >= dayStart) gamesThatDay++
+            addIndex++
+        }
+
+        while (removeIndex < addIndex) {
+            const game = rated[removeIndex]
+            if (!game || game.endTime >= windowStart) break
+            removeSkillGame(state, game)
+            removeIndex++
         }
 
         const inputs = skillInputs(state)
@@ -266,18 +287,22 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillDailyPoint
             index,
             level: getSkillLevelBand(index),
             ...inputs,
-            opponent: "",
-            url: "",
         })
     }
 
     return points
 }
 
+// One point for each day with at least one rated game, using the same rolling
+// daily values as the day-by-day history.
+export function buildSkillHistory(games: SkillGameInput[]): SkillPoint[] {
+    return buildSkillDailyHistory(games).filter(point => point.gamesThatDay > 0)
+}
+
 export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {
-    const history = buildSkillHistory(games)
-    const last = history[history.length - 1]
     const allDays = buildSkillDailyHistory(games)
+    const history = allDays.filter(point => point.gamesThatDay > 0)
+    const last = allDays[allDays.length - 1]
     const index = last?.index ?? 0
 
     return {

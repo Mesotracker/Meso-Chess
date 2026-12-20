@@ -3,6 +3,7 @@ import {
     getSkillBandRangeLabel,
     getSkillMeterReading,
     SKILL_LEVEL_BANDS,
+    SKILL_WINDOW_DAYS,
 } from "@/engine/skillIndex"
 import type { ReportSkillSummary } from "@/engine/skillIndex"
 
@@ -41,7 +42,7 @@ export default function SkillMeter(props: { skill: ReportSkillSummary }) {
         <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 min-w-0">
             <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                 <h2 className="font-extrabold text-lg text-foreground">Skill meter</h2>
-                <span className="text-xs text-foregroundGrey">Current skill index and chess level</span>
+                <span className="text-xs text-foregroundGrey">Rolling {SKILL_WINDOW_DAYS}-day skill · recalculated each day</span>
             </div>
             {hasGames ? (
                 <>
@@ -106,7 +107,7 @@ export default function SkillMeter(props: { skill: ReportSkillSummary }) {
                 </>
             ) : (
                 <div className="h-[220px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">
-                    Play rated games in this range to measure skill.
+                    Play rated games in the last 30 days to measure skill.
                 </div>
             )}
         </div>
