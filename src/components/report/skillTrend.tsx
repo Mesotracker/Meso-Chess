@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { SkillPoint } from "@/engine/skillIndex"
-import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_INDEX_FORMULA_TEXT, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import { formatReportDate } from "./format"
+import { buildSmoothSkillPath } from "./skillCurve"
 
 const HEIGHT = 210
 const PADDING_LEFT = 46
@@ -48,7 +49,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
         return () => window.removeEventListener("resize", updateWidth)
     }, [])
 
-    const hasTrend = points.length >= 2
+    const hasTrend = points.length >= 1
     const innerWidth = Math.max(1, width - PADDING_LEFT - PADDING_RIGHT)
     const innerHeight = HEIGHT - PADDING_TOP - PADDING_BOTTOM
     const startTime = points[0]?.time ?? 0
@@ -69,6 +70,10 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
 
     function hoverPoint(e: React.MouseEvent<SVGSVGElement>) {
         if (!hasTrend) return
+        if (points.length === 1) {
+            setHovered(0)
+            return
+        }
 
         const bounds = e.currentTarget.getBoundingClientRect()
         if (!bounds.width) return
@@ -97,7 +102,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
     }
 
     function handleKeyDown(e: React.KeyboardEvent<SVGSVGElement>) {
-        if (!hasTrend || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return
+        if (points.length < 2 || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return
         e.preventDefault()
 
         const current = hovered === null ? points.length - 1 : hovered
@@ -113,8 +118,13 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
         : "Oldest to newest"
 
     const activeDetail = active
-        ? `${active.games} ${active.games === 1 ? "game" : "games"} in last ${SKILL_WINDOW_DAYS} days · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${(active.meanAccuracy * 100).toFixed(1)}% avg · ${active.elo} Elo · ${active.greatMoves} great + ${active.brilliants} brilliant in last ${SKILL_BONUS_WINDOW_DAYS} days`
+        ? `${active.games} ${active.games === 1 ? "game" : "games"} in last ${SKILL_WINDOW_DAYS} days · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${(active.meanAccuracy * 100).toFixed(1)}% avg · ${active.greatMoves} great + ${active.brilliants} brilliant in last ${SKILL_BONUS_WINDOW_DAYS} days`
         : ""
+
+    const curvePath = buildSmoothSkillPath(points.map((point, index) => ({
+        x: getX(point, index),
+        y: getY(point.index),
+    })))
 
     return (
         <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2 min-w-0">
@@ -123,7 +133,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                Skill index for each day with rated games: Elo, wins and mean accuracy from the last {SKILL_WINDOW_DAYS} days; great moves and brilliants from the last {SKILL_BONUS_WINDOW_DAYS} days. Formula: {SKILL_INDEX_FORMULA_TEXT}. Mean accuracy is a 0–1 fraction. Old games leave the windows, so the index does not compound.
+                Each day uses the last {SKILL_WINDOW_DAYS} days for Elo, wins and accuracy, and the last {SKILL_BONUS_WINDOW_DAYS} days for great moves and brilliants. Days with no score, such as breaks, are left out and joined by a smooth curve.
             </p>
             {hasTrend ? (
                 <>
@@ -134,7 +144,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                             tabIndex={0}
                             className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted"
                             role="img"
-                            aria-label={`Skill index over time across ${points.length} active days. ${activeLabel}. Use left and right arrow keys to move through days.`}
+                            aria-label={`Skill index over time across ${points.length} scored ${points.length === 1 ? "day" : "days"}. ${activeLabel}. Use left and right arrow keys to move through days.`}
                             onMouseMove={hoverPoint}
                             onMouseLeave={() => setHovered(null)}
                             onClick={hoverPoint}
@@ -146,8 +156,8 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                                     <text x={PADDING_LEFT - 6} y={getY(tick) + 3} textAnchor="end" fontSize={9} className="fill-foregroundGrey">{formatSkillAxis(tick)}</text>
                                 </g>
                             ))}
-                            <polyline
-                                points={points.map((point, index) => `${getX(point, index)},${getY(point.index)}`).join(" ")}
+                            <path
+                                d={curvePath}
                                 fill="none"
                                 className="stroke-backgroundBoxBoxHighlightedHover stroke-2"
                                 strokeLinejoin="round"
@@ -189,7 +199,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                 </>
             ) : (
                 <div className="h-[150px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">
-                    Play rated games on at least two days in this range to plot skill over time.
+                    Play rated games with great moves and brilliants to plot skill over time.
                 </div>
             )}
         </div>

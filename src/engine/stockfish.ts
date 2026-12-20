@@ -313,6 +313,21 @@ export function bookNodeBudgetForDepth(depth: number) {
     return Math.max(4000, Math.round(nodeBudgetForDepth(depth) / 5 / 1000) * 1000)
 }
 
+// Report scans analyze many games at once, so they use a much smaller node
+// budget per position. Quick (depth 8) stays light enough for mobile.
+const REPORT_NODES_AT_DEPTH_8 = 600
+
+export function reportNodeBudgetForDepth(depth: number) {
+    const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
+    const budget = REPORT_NODES_AT_DEPTH_8 * Math.pow(2, (safeDepth - 8) / 3)
+
+    return Math.max(300, Math.round(budget / 100) * 100)
+}
+
+export function reportBookNodeBudgetForDepth(depth: number) {
+    return Math.max(100, Math.round(reportNodeBudgetForDepth(depth) / 4 / 50) * 50)
+}
+
 async function setHashValue(stockfish: Worker, hash: number) {
     let lastHash = hash
 
@@ -504,7 +519,7 @@ function materialBalance(fen: string, color: Color) {
     }
 }
 
-function getMoveRating(staticEval: string[], previousStaticEvals: string[][], bestMoveSan: string, moveSan: string, fen: string, color: Color, sacrifice: boolean, previousSacrice: boolean, openings: openings, chessMove: Move): { comment: string, moveRating: moveRating } {
+function getMoveRating(staticEval: string[], previousStaticEvals: string[][], isBest: boolean, fen: string, color: Color, sacrifice: boolean | null, previousSacrice: boolean, openings: openings, chessMove: Move, lite = false): { comment: string, moveRating: moveRating } {
     if (previousStaticEvals[0] === undefined) previousStaticEvals[0] = []
     if (previousStaticEvals[1] === undefined) previousStaticEvals[1] = []
     if (previousStaticEvals[2] === undefined) previousStaticEvals[2] = []
@@ -521,6 +536,14 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     }
 
     const commentNumber = getRandomCommentNumber()
+
+    // Report scans pass null and compute the sacrifice test only when the move
+    // could actually be a brilliant.
+    let sacrificeValue = sacrifice
+    function isSacrificeMove() {
+        if (sacrificeValue === null) sacrificeValue = chessMove.promotion ? false : isSacrifice(chessMove)
+        return sacrificeValue
+    }
 
     function getStandardRating(diff: number) {
         let rating: moveRating = 'good'
@@ -625,10 +648,8 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     const opponentLoss = epBefore - epBeforeOpponentMove
     const swing = epAfter - epBeforeOpponentMove
 
-    const isBest = bestMoveSan === moveSan
-
     // terminal brilliant - sacrifice starting or keeping a forced mate
-    if (sacrifice && winning && staticEval[0] === 'mate') {
+    if (winning && staticEval[0] === 'mate' && isSacrificeMove()) {
         const startsMate = previousStaticEvals[0][0] !== 'mate'
         const keepsMate = previousStaticEvals[0][0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color)
 
@@ -640,9 +661,9 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     // be worse after the move, and must not already be completely winning.
     const nearBest = isBest || standardRating === 'good'
     const soundSacrifice =
-        sacrifice
-        && nearBest
+        nearBest
         && moverAfter >= -1
+        && isSacrificeMove()
         && materialBalance(chessMove.before, color) < 5
 
     if (soundSacrifice) {
@@ -675,7 +696,7 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
         notAlreadyDecided
         &&
         reachedAtLeastEqual
-    ) return { moveRating: 'great', comment: getGreatComment(commentNumber, getTacticalMotifs(chessMove)) }
+    ) return { moveRating: 'great', comment: lite ? "" : getGreatComment(commentNumber, getTacticalMotifs(chessMove)) }
 
     // critical - allows a forced mate, but not the move that delivers mate
     const previousMoverEvaluation = getPreviousStaticEvalAmount(0)
@@ -688,10 +709,17 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     // attack on a king, queen or rook
     if (isNotMateRelated && notAlreadyLost && evaluationDiff >= 2) {
         const hangingMajor = getWinningMajorCapture(fen, moverColor)
-        const allowedForks = getAllowedForks(fen)
-        const allowedFork = allowedForks.find(fork => fork.targets.some(target => target.type === KING || target.value >= 5))
-            ?? (allowedForks.length >= 2 ? allowedForks[0] : undefined)
-        const allowedDiscovery = hangingMajor || allowedFork ? undefined : getAllowedDiscoveredAttacks(fen)[0]
+        let allowedFork: ReturnType<typeof getAllowedForks>[number] | undefined
+        let allowedDiscovery: ReturnType<typeof getAllowedDiscoveredAttacks>[number] | undefined
+
+        // Fork and discovered-attack scans enumerate every legal move. Report
+        // scans skip them to stay fast, so only a hanging major still counts.
+        if (!lite && !hangingMajor) {
+            const allowedForks = getAllowedForks(fen)
+            allowedFork = allowedForks.find(fork => fork.targets.some(target => target.type === KING || target.value >= 5))
+                ?? (allowedForks.length >= 2 ? allowedForks[0] : undefined)
+            if (!allowedFork) allowedDiscovery = getAllowedDiscoveredAttacks(fen)[0]
+        }
 
         if (hangingMajor || allowedFork || allowedDiscovery) {
             return { moveRating: 'critical', comment: getCriticalComment(commentNumber, hangingMajor, allowedFork, allowedDiscovery) }
@@ -702,6 +730,8 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], be
     if (isBest && staticEval[0] === 'mate' && !staticEval[1]) return { moveRating: 'best', comment: COMMENTS.mate[commentNumber] }
 
     if (isBest) {
+        if (lite) return { moveRating: 'best', comment: "" }
+
         const motifs = getTacticalMotifs(chessMove)
 
         if (motifs.forks.length >= 2 || motifs.pins.length || motifs.skewers.length) {
@@ -877,8 +907,9 @@ export function getCastle(san: string) {
 
 // Turn a searched position into the move entry the review uses. This runs in
 // game order after the engine searches, so ratings still compare each move
-// with the positions before it.
-function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEvals: string[][], previousBestMoveSan: string | undefined, previousSacrifice: boolean, openings: openings): move {
+// with the positions before it. Lite mode skips comments and arrow helpers
+// for fast report scans; it keeps the ratings, evaluations and SANs.
+function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEvals: string[][], previousBestMoveSan: string | undefined, previousSacrifice: boolean, openings: openings, terminal: boolean, lite: boolean, litePreviousBestMove?: square[]): move {
     const movement: square[] = [move.from, move.to].map(square => {
         const { col, row } = formatSquare(square)
 
@@ -886,8 +917,6 @@ function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEva
     })
 
     const fen = move.after
-    const board = new Chess(fen)
-
     const color = invertColor(move.color)
     const capture = move.captured
     const san = move.san
@@ -899,27 +928,44 @@ function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEva
     let forced: boolean
     let bestMoveCoronation: PieceSymbol | undefined
 
-    if (board.isGameOver()) {
+    if (terminal) {
         // Checkmate is a win for the mover, while stalemate and other terminal
         // draws are level. Terminal positions have no move to search either.
+        const board = new Chess(fen)
         sacrifice = false
         staticEval = board.isCheckmate() ? ["mate"] : ["cp", "0"]
         bestMove = undefined
         forced = false
         bestMoveCoronation = undefined
     } else {
-        sacrifice = move.promotion ? false : isSacrifice(move)
+        sacrifice = lite ? false : (move.promotion ? false : isSacrifice(move))
         staticEval = search?.staticEval ?? []
         bestMove = search?.bestMove?.length ? search.bestMove : undefined
         bestMoveCoronation = search?.bestMoveCoronation
         forced = isForced(move)
     }
 
-    const { moveRating, comment } = forced ? { moveRating: 'forced', comment: COMMENTS.forced[getRandomNumber(3)] } as { moveRating: moveRating, comment: string } : getMoveRating(staticEval, previousStaticEvals, previousBestMoveSan ?? "", move.san, move.after, move.color, sacrifice, previousSacrifice, openings, move)
+    const bestMoveSan = !lite && bestMove ? moveToSan(bestMove, bestMoveCoronation, fen) : undefined
+    let isBest = false
 
-    if (board.isGameOver()) bestMove = undefined
+    if (lite) {
+        // Compare coordinates with the best move of the position before this
+        // move instead of converting it to SAN with a new board.
+        if (litePreviousBestMove && litePreviousBestMove.length >= 2) {
+            const from = formatSquare(move.from)
+            const to = formatSquare(move.to)
+            isBest = litePreviousBestMove[0].row === from.row && litePreviousBestMove[0].col === from.col
+                && litePreviousBestMove[1].row === to.row && litePreviousBestMove[1].col === to.col
+        }
+    } else {
+        isBest = Boolean(previousBestMoveSan && move.san && previousBestMoveSan === move.san)
+    }
 
-    const bestMoveSan = bestMove ? moveToSan(bestMove, bestMoveCoronation, fen) : undefined
+    const { moveRating, comment } = forced
+        ? { moveRating: 'forced', comment: lite ? "" : COMMENTS.forced[getRandomNumber(3)] } as { moveRating: moveRating, comment: string }
+        : getMoveRating(staticEval, previousStaticEvals, isBest, move.after, move.color, lite && !terminal ? null : sacrifice, previousSacrifice, openings, move, lite)
+
+    if (terminal) bestMove = undefined
 
     const newPreviousStaticEval = [staticEval, ...previousStaticEvals]
 
@@ -934,8 +980,8 @@ function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEva
         san,
         castle,
         moveRating,
-        comment,
-        bestMove,
+        comment: lite ? "" : comment,
+        bestMove: lite ? undefined : bestMove,
         bestMoveSan,
         fen,
         sacrifice,
@@ -950,9 +996,10 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
     if (signal.aborted) handleAbort()
 
     const board = new Chess(move.after)
+    const terminal = board.isGameOver()
     let search: CachedSearch | null = null
 
-    if (!board.isGameOver()) {
+    if (!terminal) {
         try {
             search = await analyze(stockfish, move.after, depth, signal, Boolean(openings[move.after]))
         } catch {
@@ -963,13 +1010,13 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
         if (signal.aborted) handleAbort()
     }
 
-    return finalizeMove(move, search, previousStaticEvals, previousBestMoveSan, previousSacrifice, openings)
+    return finalizeMove(move, search, previousStaticEvals, previousBestMoveSan, previousSacrifice, openings, terminal, false)
 }
 
-function startMoveFromSearch(fen: string, color: Color, search: CachedSearch): move {
+function startMoveFromSearch(fen: string, color: Color, search: CachedSearch, lite = false): move {
     const { bestMove, staticEval, bestMoveCoronation } = search
 
-    const bestMoveSan = moveToSan(bestMove, bestMoveCoronation, fen)
+    const bestMoveSan = lite ? undefined : moveToSan(bestMove, bestMoveCoronation, fen)
 
     const previousStaticEvals = [staticEval]
 
@@ -1069,13 +1116,17 @@ function checkWorkerReady(worker: Worker, timeoutMs = 2000): Promise<boolean> {
 // Game review positions do not depend on each other, so they can run at the
 // same time on a few single-threaded engines. This scales close to linearly
 // with the number of workers, unlike adding threads to one search.
-export async function createReviewPool(primary: Worker, settings: EngineSettings, signal?: AbortSignal): Promise<ReviewWorkerPool> {
+export async function createReviewPool(primary: Worker, settings: EngineSettings, signal?: AbortSignal, poolLimit?: number): Promise<ReviewWorkerPool> {
     const cores = navigator.hardwareConcurrency ?? 2
     const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
 
     let poolSize = settings.isMobile
         ? Math.min(2, Math.max(1, cores))
         : cores <= 1 ? 1 : Math.min(4, Math.max(2, cores - 1))
+
+    if (typeof poolLimit === "number" && poolLimit > 0) {
+        poolSize = Math.min(Math.max(1, Math.floor(poolLimit)), Math.max(1, cores))
+    }
 
     if (typeof deviceMemory === "number") {
         if (deviceMemory <= 2) poolSize = Math.min(poolSize, 1)
@@ -1198,7 +1249,14 @@ export async function createReviewPool(primary: Worker, settings: EngineSettings
     return { workers: [primary, ...helpers], close }
 }
 
-export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
+export interface ParsePGNOptions {
+    fullNodes?: number,
+    bookNodes?: number,
+    lite?: boolean,
+    reuseEngine?: boolean,
+}
+
+export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void, options?: ParsePGNOptions): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
     const chess = new Chess()
 
     const pgn = clearPgn(rawPgn)
@@ -1230,12 +1288,12 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
 
     if (!totalMoves) return { metadata, moves }
 
+    const lite = Boolean(options?.lite)
     const startBoard = new Chess(history[0].before)
     const startFen = startBoard.fen()
     const startColor = startBoard.turn()
-    const startTerminal = startBoard.isGameOver()
-    const fullNodes = nodeBudgetForDepth(depth)
-    const bookNodes = bookNodeBudgetForDepth(depth)
+    const fullNodes = options?.fullNodes ?? nodeBudgetForDepth(depth)
+    const bookNodes = options?.bookNodes ?? bookNodeBudgetForDepth(depth)
 
     interface SearchSlot {
         fen: string,
@@ -1248,14 +1306,16 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
     const slots: SearchSlot[] = [{
         fen: startFen,
         nodes: fullNodes,
-        terminal: startTerminal,
-        cacheKey: startTerminal ? "" : positionCacheKey(startFen, fullNodes),
+        terminal: false,
+        cacheKey: positionCacheKey(startFen, fullNodes),
         color: startColor,
     }]
 
-    for (const entry of history) {
-        const board = new Chess(entry.after)
-        const terminal = board.isGameOver()
+    for (let i = 0; i < history.length; i++) {
+        const entry = history[i]
+        // Only the final position can be game over, so check it once per game
+        // instead of building a board for every move.
+        const terminal = i === history.length - 1 && new Chess(entry.after).isGameOver()
         // Book moves still get a light search for the evaluation graph and the
         // best-move arrow, but they no longer cost a full search.
         const book = !terminal && Boolean(openings[entry.after])
@@ -1280,12 +1340,16 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
     signal.addEventListener('abort', onAbort, { once: true })
 
     try {
-        for (const worker of workers) cleanStockfish(worker)
+        // Report scans keep the engine hash warm across games. Reviews reset it
+        // for each new game.
+        if (!options?.reuseEngine) {
+            for (const worker of workers) cleanStockfish(worker)
 
-        try {
-            await Promise.all(workers.map(worker => waitTillReady(worker, signal)))
-        } catch {
-            throw new Error('canceled')
+            try {
+                await Promise.all(workers.map(worker => waitTillReady(worker, signal)))
+            } catch {
+                throw new Error('canceled')
+            }
         }
 
         if (signal.aborted) throw new Error('canceled')
@@ -1423,6 +1487,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         const runners = workers.map(worker => runWorker(worker))
 
         let previousBestMoveSan: string | undefined
+        let previousBestMove: square[] | undefined
         let previousSacrifice = false
         let previousStaticEvals: string[][] = []
         let progress = 0
@@ -1439,7 +1504,8 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                 const entry = startMoveFromSearch(
                     slots[0].fen,
                     slots[0].color ?? 'w',
-                    search ?? { bestMove: [], staticEval: ["cp", "0"] }
+                    search ?? { bestMove: [], staticEval: ["cp", "0"] },
+                    lite
                 )
 
                 moves.push(entry)
@@ -1448,6 +1514,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                 previousStaticEvals = entry.previousStaticEvals ?? [search?.staticEval ?? []]
                 previousSacrifice = false
                 previousBestMoveSan = entry.bestMoveSan
+                previousBestMove = search?.bestMove
                 continue
             }
 
@@ -1458,6 +1525,9 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                 previousBestMoveSan,
                 previousSacrifice,
                 openings,
+                slots[index].terminal,
+                lite,
+                previousBestMove,
             )
 
             moves.push(entry)
@@ -1466,6 +1536,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             previousStaticEvals = entry.previousStaticEvals ?? previousStaticEvals
             previousBestMoveSan = entry.bestMoveSan
             previousSacrifice = entry.sacrifice ?? previousSacrifice
+            previousBestMove = search?.bestMove
 
             progress++
             setProgress((progress / totalMoves) * 100)

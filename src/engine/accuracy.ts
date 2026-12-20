@@ -1,4 +1,3 @@
-import { Chess } from "chess.js"
 import type { moveRating } from "./ratings"
 
 export interface AccuracyMove {
@@ -212,6 +211,30 @@ export function getMoveAccuracy(previousMove: AccuracyMove, currentMove: Accurac
     }
 }
 
+// Reads only the piece placement of a FEN. The phase checks need piece counts
+// and the back ranks, so building a full chess.js board for every move is not
+// needed.
+function boardFromFen(fen: string): Board {
+    const rows = (fen.split(' ')[0] ?? '').split('/')
+    const board: Board = []
+
+    for (let r = 0; r < 8; r++) {
+        const row: Board[number] = []
+
+        for (const ch of rows[r] ?? '') {
+            if (ch >= '1' && ch <= '8') {
+                for (let i = 0; i < Number(ch); i++) row.push(null)
+            } else {
+                row.push({ type: ch.toLowerCase(), color: ch === ch.toUpperCase() ? 'w' : 'b' })
+            }
+        }
+
+        board.push(row)
+    }
+
+    return board
+}
+
 function isEndOpening(position: Board) {
     let nonDeveloppedBlack = 0, nonDeveloppedWhite = 0
     for (const square of position[0]) {
@@ -335,17 +358,10 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
 
         phases[currentPhase][mover].push(accuracy)
 
-        const board = new Chess(currentMove.fen).board()
-
-        switch (currentPhase) {
-            case 'opening':
-                if (isEndOpening(board)) currentPhase = 'middlegame'
-                break
-            case 'middlegame':
-                if (isEndMiddlegame(board)) currentPhase = 'endgame'
-                break
-            case 'endgame':
-                break
+        if (currentPhase === 'opening') {
+            if (isEndOpening(boardFromFen(currentMove.fen))) currentPhase = 'middlegame'
+        } else if (currentPhase === 'middlegame') {
+            if (isEndMiddlegame(boardFromFen(currentMove.fen))) currentPhase = 'endgame'
         }
     }
 

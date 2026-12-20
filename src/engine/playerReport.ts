@@ -5,7 +5,8 @@ import type { ReportSkillSummary } from "./skillIndex"
 import { cacheGet, cacheSet } from "./cache"
 import { findOpening, getOpeningBookIndex } from "./openings"
 import { expectedScoreFor, performanceRatingFromScore, standardDeviation } from "./ratingStats"
-import { openings, parsePGN } from "./stockfish"
+import { createEngineWorker, openings, parsePGNWithPool } from "./stockfish"
+import type { ParsePGNOptions } from "./stockfish"
 import type { move } from "./stockfish"
 import type { moveRating } from "./ratings"
 
@@ -455,11 +456,9 @@ export async function fetchRecentReportGames(username: string, limit: number, si
 }
 
 export function createReportEngine() {
-    const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
-    const wasm = typeof WebAssembly === "object" && typeof WebAssembly.validate === "function"
-    const file = wasm ? "stockfish-single.js" : "stockfish-asm.js"
-
-    return new window.Worker(`${basePath}/engine/${file}`)
+    // Use the multi-threaded engine when the browser allows shared memory,
+    // the same engine the single-game review uses.
+    return createEngineWorker(true)
 }
 
 const openingsMemory = new Map<string, openings>()
@@ -549,7 +548,7 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
-export const REPORT_ANALYSIS_VERSION = 4
+export const REPORT_ANALYSIS_VERSION = 5
 
 function reportGameCacheKey(url: string, depth: number) {
     return `report-game:v${REPORT_ANALYSIS_VERSION}:${depth}:${url}`
@@ -576,7 +575,7 @@ function playerWinChance(entry: move, color: "w" | "b"): number | null {
     return 1 / (1 + Math.pow(10, -pawns / 4))
 }
 
-export async function analyzeReportGame(worker: Worker, game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void): Promise<ReportGame> {
+export async function analyzeReportGame(worker: Worker | Worker[], game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void, options?: ParsePGNOptions): Promise<ReportGame> {
     const player = username.trim().toLowerCase()
     const isWhite = game.white.username.toLowerCase() === player
     const isBlack = game.black.username.toLowerCase() === player
@@ -587,7 +586,8 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
     const opponent = isWhite ? game.black : game.white
     const playerSide = isWhite ? game.white : game.black
 
-    const { moves } = await parsePGN(worker, game.pgn, depth, openings, progress => onProgress?.(progress), signal)
+    const workers = Array.isArray(worker) ? worker : [worker]
+    const { moves } = await parsePGNWithPool(workers, game.pgn, depth, openings, progress => onProgress?.(progress), signal, undefined, options)
     const model = getAccuracyModel(moves)
 
     const ratedMoves = model.rated[color]
@@ -657,7 +657,7 @@ export async function analyzeReportGame(worker: Worker, game: ChessComGame, user
     }
 }
 
-export async function analyzeReportGameCached(worker: Worker, game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void): Promise<{ game: ReportGame, cached: boolean }> {
+export async function analyzeReportGameCached(worker: Worker | Worker[], game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void, options?: ParsePGNOptions): Promise<{ game: ReportGame, cached: boolean }> {
     const cached = await getCachedReportGame(game.url, depth)
     if (signal.aborted) throw abortError()
 
@@ -666,7 +666,7 @@ export async function analyzeReportGameCached(worker: Worker, game: ChessComGame
         return { game: cached, cached: true }
     }
 
-    const analyzed = await analyzeReportGame(worker, game, username, depth, openings, signal, onProgress)
+    const analyzed = await analyzeReportGame(worker, game, username, depth, openings, signal, onProgress, options)
     void cacheSet(reportGameCacheKey(game.url, depth), analyzed)
     return { game: analyzed, cached: false }
 }

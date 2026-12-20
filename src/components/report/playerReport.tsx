@@ -17,8 +17,8 @@ import {
 import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
 import DepthPicker from "@/components/depth/depthPicker"
 import type { ReportArchive, ReportGame, ReportRange } from "@/engine/playerReport"
-import { prepareStockfish } from "@/engine/stockfish"
-import { getAproxMemory } from "@/engine/wasmChecks"
+import { createReviewPool, getEngineSettings, prepareStockfish, reportBookNodeBudgetForDepth, reportNodeBudgetForDepth } from "@/engine/stockfish"
+import type { ReviewWorkerPool } from "@/engine/stockfish"
 import ReportCalendar from "./reportCalendar"
 import ReportResults from "./reportResults"
 import { formatReportDate, formatReportDay, formatReportDayKey } from "./format"
@@ -260,6 +260,7 @@ export default function PlayerReport() {
         abortRef.current = controller
 
         let worker: Worker | null = null
+        let pool: ReviewWorkerPool | null = null
         let openings: Awaited<ReturnType<typeof fetchReportOpenings>> | null = null
         let skippedGames = 0
         let cachedHits = 0
@@ -274,10 +275,22 @@ export default function PlayerReport() {
             worker = createReportEngine()
             workerRef.current = worker
 
-            const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
-            await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
+            const settings = getEngineSettings()
+            const cores = navigator.hardwareConcurrency ?? 1
+            // Report scans may use a few more threads than a live review.
+            const threads = Math.max(1, Math.min(cores, settings.isMobile ? 3 : 4))
+            await withTimeout(prepareStockfish(worker, threads, settings.hash), ENGINE_TIMEOUT)
 
             if (controller.signal.aborted) throw new ReportError("Report cancelled.")
+
+            // Searches inside each game run across the same worker pool as the
+            // single-game review, so a scan uses every available core.
+            pool = await createReviewPool(worker, settings, controller.signal, settings.isMobile ? 3 : 4)
+
+            if (controller.signal.aborted) {
+                pool.close()
+                throw new ReportError("Report cancelled.")
+            }
 
             openings = await fetchReportOpenings(controller.signal)
             setStatus("analyzing")
@@ -311,6 +324,21 @@ export default function PlayerReport() {
 
             const total = fetched.games.length
             const analyzed: ReportGame[] = []
+            // Batch scans use a light node budget and skip review-only work so
+            // a report can cover many games quickly.
+            const scanOptions = {
+                fullNodes: reportNodeBudgetForDepth(scanDepth),
+                bookNodes: reportBookNodeBudgetForDepth(scanDepth),
+                lite: true,
+                reuseEngine: true,
+            }
+            let lastPercent = -1
+            const reportProgress = (value: number) => {
+                const percent = Math.min(99, Math.round(value))
+                if (percent === lastPercent) return
+                lastPercent = percent
+                setProgress(percent)
+            }
 
             setStatus("analyzing")
             setMessage("Analyzing games…")
@@ -335,7 +363,7 @@ export default function PlayerReport() {
                         analyzed.push(cached)
                         cachedHits++
                         setSavedCount(cachedHits)
-                        setProgress(Math.min(99, ((i + 1) / total) * 100))
+                        reportProgress(((i + 1) / total) * 100)
                         continue
                     }
 
@@ -343,18 +371,20 @@ export default function PlayerReport() {
 
                     const engine = worker as Worker | null
                     const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
-                    if (!engine || !book) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
+                    const activePool = pool as ReviewWorkerPool | null
+                    if (!engine || !book || !activePool) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
 
                     const result = await analyzeReportGameCached(
-                        engine,
+                        activePool.workers,
                         game,
                         player,
                         scanDepth,
                         book,
                         controller.signal,
                         gameProgress => {
-                            setProgress(Math.min(99, ((i + Math.min(gameProgress, 100) / 100) / total) * 100))
-                        }
+                            reportProgress(((i + Math.min(gameProgress, 100) / 100) / total) * 100)
+                        },
+                        scanOptions
                     )
 
                     analyzed.push(result.game)
@@ -408,6 +438,15 @@ export default function PlayerReport() {
             setCurrentGame(null)
             abortRef.current = null
             workerRef.current = null
+
+            const activePool = pool as ReviewWorkerPool | null
+            if (activePool) {
+                try {
+                    activePool.close()
+                } catch {
+                    // The pool may already be gone.
+                }
+            }
 
             const activeWorker = worker as Worker | null
             if (activeWorker) {
@@ -494,7 +533,7 @@ export default function PlayerReport() {
         <div className="w-full max-w-[1050px] mx-auto flex flex-col gap-4 py-2">
             <div className="flex flex-col gap-1">
                 <h1 className="text-3xl font-extrabold text-foreground">Player report</h1>
-                <p className="text-foregroundGrey">Scan a Chess.com player&apos;s recent games for a skill index over time with a color-coded chess level meter, a day-by-day skill graph, a FIDE-style Elo over time with a 3-month projection, a strengths-and-weaknesses radar, a move-type breakdown, brilliants, opening, middlegame and endgame ratings, a time-class breakdown, their best game and an estimated playing Elo.</p>
+                <p className="text-foregroundGrey">Scan a Chess.com player&apos;s games for a skill index, estimated playing Elo, phase ratings, charts and a game list.</p>
             </div>
 
             <form onSubmit={runReport} className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
@@ -549,9 +588,8 @@ export default function PlayerReport() {
                 </div>
 
                 <p className="text-xs text-foregroundGrey">
-                    Every game is scanned at depth {depth}. Every standard game in the selected range is analyzed.
-                    Finished games are saved in this browser, so a resume, a repeated range or a day from the calendar does not search them again.
-                    Every game is split into opening, middlegame and endgame, and each phase gets its own rating. A game calendar appears once the scan starts: browse any archived month, then click a day or a week to review it.
+                    Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
+                    A repeat range or a calendar day from an earlier scan is not searched again.
                 </p>
             </form>
 

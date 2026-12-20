@@ -1,5 +1,7 @@
 // Skill index for the player report.
-// Formula: (log10((elo * wins * meanAccuracy)^2 * greatMoves * brilliants) - 4) * 5.
+// Formula: (log10((elo * wins * meanAccuracy)^2 * greatMoves * brilliants) - 7) * 6.
+// The offset and multiplier keep casual and club games low on the scale, while
+// many great moves and brilliants still let strong players reach the top bands.
 // Great moves and brilliants are inside log10 but outside the square.
 // meanAccuracy is a fraction from 0 to 1 (80% = 0.8). Losses add no wins and
 // no penalty to the formula; they only enter the Elo median and accuracy.
@@ -18,8 +20,9 @@ export interface SkillLevelBand {
 }
 
 // The formula outputs roughly 0-80. Band boundaries are calibrated for report
-// windows: a solid club month lands around Advanced, and strong players with
-// many great moves and brilliants reach CM, IM, GM and Super GM.
+// windows: a casual or intermediate month lands around Beginner to Intermediate,
+// a solid club month reaches Advanced, and strong players with many great moves
+// and brilliants reach CM and above.
 export const SKILL_LEVEL_BANDS: SkillLevelBand[] = [
     { id: "novice", label: "Novice", shortLabel: "Novice", min: 0, max: 10, color: "#9aa0a6", description: "Knows the rules, but misses simple threats and leaves pieces undefended." },
     { id: "beginner", label: "Beginner", shortLabel: "Beginner", min: 10, max: 20, color: "#5aa9e6", description: "Finds simple tactics and mates. Play still breaks down under pressure." },
@@ -36,7 +39,7 @@ export const SKILL_WINDOW_DAYS = 30
 export const SKILL_BONUS_WINDOW_DAYS = 3
 
 export const SKILL_INDEX_FORMULA = "log10((Elo × wins × mean accuracy)² × great moves × brilliants)"
-export const SKILL_INDEX_FORMULA_TEXT = `(${SKILL_INDEX_FORMULA} − 4) × 5`
+export const SKILL_INDEX_FORMULA_TEXT = `(${SKILL_INDEX_FORMULA} − 7) × 6`
 
 export interface SkillInputs {
     elo: number,
@@ -99,7 +102,7 @@ export function computeSkillIndex(inputs: SkillInputs) {
     // product cannot overflow. Great moves and brilliants sit inside log10
     // but outside the square.
     const logTerm = 2 * Math.log10(product) + Math.log10(greatMoves) + Math.log10(brilliants)
-    const raw = (logTerm - 4) * 5
+    const raw = (logTerm - 7) * 6
     if (!Number.isFinite(raw)) return 0
 
     return Math.max(0, raw)
@@ -314,16 +317,24 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     return points
 }
 
-// One point for each day with at least one rated game, using the same rolling
-// daily values as the day-by-day history.
+// Days with a score of 0 are left out of the graph. A break empties the 3-day
+// bonus window, and showing that as 0 would make the graph plunge and jump back.
+// The chart joins the remaining scored days with a smooth curve instead.
+function scoredSkillPoints(points: SkillPoint[]) {
+    return points.filter(point => point.gamesThatDay > 0 && point.index > 0)
+}
+
+// One point for each day with at least one rated game and a score above 0.
 export function buildSkillHistory(games: SkillGameInput[]): SkillPoint[] {
-    return buildSkillDailyHistory(games).filter(point => point.gamesThatDay > 0)
+    return scoredSkillPoints(buildSkillDailyHistory(games))
 }
 
 export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {
     const allDays = buildSkillDailyHistory(games)
-    const history = allDays.filter(point => point.gamesThatDay > 0)
-    const last = allDays[allDays.length - 1]
+    const history = scoredSkillPoints(allDays)
+    // Keep the meter on the last scored day so a break or a day without bonus
+    // moves does not drop the shown index to 0.
+    const last = history[history.length - 1] ?? allDays[allDays.length - 1]
     const index = last?.index ?? 0
 
     return {

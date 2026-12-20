@@ -5,15 +5,13 @@ import { useMemo, useState } from "react"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportGame, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
-import { formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_INDEX_FORMULA_TEXT, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import { formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import RatingSVG from "../svg/rating"
 import RatingMethodology from "./ratingMethodology"
 import MovePie from "./movePie"
 import SkillMeter from "./skillMeter"
 import SkillTrend from "./skillTrend"
-import SkillDailyChart from "./skillDailyChart"
 import FideEloChart from "./fideEloChart"
-import StrengthRadar from "./strengthRadar"
 import ReportMetrics from "./reportMetrics"
 import { capitalize, formatReportDate, formatReportWindow } from "./format"
 
@@ -166,12 +164,10 @@ export default function ReportResults(props: {
     const puzzleLabel = windowStart ? formatReportWindow(windowStart, windowEnd) : ""
     const puzzleHref = `/puzzles?username=${encodeURIComponent(username)}&start=${windowStart}&end=${windowEnd}&depth=${depth}&label=${encodeURIComponent(puzzleLabel)}`
 
-    const phasesWithElo = REPORT_PHASES
+    const strongestPhase = REPORT_PHASES
         .map(phase => ({ ...phase, entry: summary.phases[phase.id] }))
         .filter(phase => phase.entry.elo !== null)
-    const rankedPhases = phasesWithElo.slice().sort((a, b) => (b.entry.elo ?? 0) - (a.entry.elo ?? 0))
-    const strongest = rankedPhases[0] ?? null
-    const weakest = rankedPhases.length > 1 ? rankedPhases[rankedPhases.length - 1] : null
+        .sort((a, b) => (b.entry.elo ?? 0) - (a.entry.elo ?? 0))[0]?.id ?? null
 
     return (
         <div className="flex flex-col gap-4">
@@ -224,8 +220,8 @@ export default function ReportResults(props: {
                     ["phases", "Phases"],
                     ["time-classes", "Time classes"],
                     ["charts", "Charts"],
-                    ["patterns", "Move types"],
-                    ["metrics", "New metrics"],
+                    ["move-types", "Move types"],
+                    ["metrics", "Stats"],
                     ["best-game", "Best and worst"],
                     ["games", "Games"],
                     ["methodology", "Info & methodology"],
@@ -240,7 +236,7 @@ export default function ReportResults(props: {
                 ))}
             </nav>
 
-            <div id="overview" className="grid grid-cols-2 vertical:grid-cols-4 gap-3 scroll-mt-4">
+            <div id="overview" className="grid grid-cols-2 vertical:grid-cols-3 gap-3 scroll-mt-4">
                 <StatCard
                     label="Estimated playing Elo"
                     value={summary.estimatedElo ?? "—"}
@@ -253,11 +249,6 @@ export default function ReportResults(props: {
                     label="Average accuracy"
                     value={summary.averageAccuracy === null ? "—" : `${summary.averageAccuracy.toFixed(1)}%`}
                     detail={summary.averageAccuracy === null ? "Not enough ratable games" : `Across ${summary.totalRatedMoves} rated moves`}
-                />
-                <StatCard
-                    label="Brilliant moves"
-                    value={summary.totalBrilliants}
-                    detail={summary.totalBrilliants ? `Across ${summary.gamesWithBrilliants} ${summary.gamesWithBrilliants === 1 ? "game" : "games"}` : "None found in this range"}
                 />
                 <StatCard
                     label="Games scanned"
@@ -282,12 +273,11 @@ export default function ReportResults(props: {
                                 </div>
                                 <div className="grid grid-cols-2 navTop:grid-cols-3 gap-2">
                                     {[
-                                        { label: "Estimated Elo", value: `${summary.skill.inputs.elo}`, detail: `Median in last ${SKILL_WINDOW_DAYS} days` },
+                                        { label: "Elo input", value: `${summary.skill.inputs.elo}`, detail: `Median game Elo in last ${SKILL_WINDOW_DAYS} days` },
                                         { label: "Wins", value: `${summary.skill.inputs.wins}`, detail: `of ${summary.skill.games} rated games` },
                                         { label: "Mean accuracy", value: `${(summary.skill.inputs.meanAccuracy * 100).toFixed(1)}%`, detail: "Weighted by rated moves" },
                                         { label: "Great moves", value: `${summary.skill.inputs.greatMoves}`, detail: `In last ${SKILL_BONUS_WINDOW_DAYS} days` },
                                         { label: "Brilliants", value: `${summary.skill.inputs.brilliants}`, detail: `In last ${SKILL_BONUS_WINDOW_DAYS} days` },
-                                        { label: "Rated games", value: `${summary.skill.games}`, detail: `In last ${SKILL_WINDOW_DAYS} days` },
                                     ].map(item => (
                                         <div key={item.label} className="bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-0.5 min-w-0">
                                             <span className="text-[10px] uppercase tracking-wide font-bold text-foregroundGrey">{item.label}</span>
@@ -297,7 +287,6 @@ export default function ReportResults(props: {
                                     ))}
                                 </div>
                                 <p className="text-xs text-foregroundGrey leading-snug">{summary.skill.level.description}</p>
-                                <p className="text-[11px] text-foregroundGrey leading-snug">Formula: {SKILL_INDEX_FORMULA_TEXT}. Mean accuracy is a 0–1 fraction. Elo, wins and accuracy use the last {SKILL_WINDOW_DAYS} days; great moves and brilliants use the last {SKILL_BONUS_WINDOW_DAYS} days. The index is recalculated each day. Losses add no win and no extra penalty.</p>
                             </>
                         ) : (
                             <div className="h-[150px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">
@@ -311,13 +300,13 @@ export default function ReportResults(props: {
             <div id="phases" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 scroll-mt-4">
                 <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                     <h2 className="font-extrabold text-lg text-foreground">Phase ratings</h2>
-                    <span className="text-xs text-foregroundGrey">Estimated Elo in each part of the game</span>
+                    <span className="text-xs text-foregroundGrey">Estimated from the moves in each phase</span>
                 </div>
 
                 <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">
                     {REPORT_PHASES.map(phase => {
                         const entry = summary.phases[phase.id]
-                        const best = phasesWithElo.length > 1 && strongest?.id === phase.id
+                        const best = strongestPhase === phase.id
 
                         return (
                             <div key={phase.id} className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2 min-w-0">
@@ -337,16 +326,6 @@ export default function ReportResults(props: {
                                         ? `${entry.moves} rated ${entry.moves === 1 ? "move" : "moves"} · needs ${MIN_RATED_MOVES}`
                                         : `${entry.accuracy.toFixed(1)}% accuracy · ${entry.moves} rated ${entry.moves === 1 ? "move" : "moves"}`}
                                 </span>
-                                <div className="relative h-1.5 w-full rounded-full bg-backgroundBoxDarker">
-                                    <div className="h-full rounded-full bg-backgroundBoxBoxHighlighted" style={{ width: `${Math.min(100, ((entry.elo ?? 0) / 3000) * 100)}%` }} />
-                                    {summary.estimatedElo !== null ? (
-                                        <span
-                                            className="absolute -top-0.5 h-2.5 w-[2px] rounded-full bg-foreground"
-                                            style={{ left: `${Math.min(99, (summary.estimatedElo / 3000) * 100)}%` }}
-                                            title={`Overall ${summary.estimatedElo} Elo`}
-                                        />
-                                    ) : ""}
-                                </div>
                                 <div className="flex flex-row flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-foregroundGrey">
                                     <span>{entry.games} {entry.games === 1 ? "game" : "games"}</span>
                                     <span>{entry.mistakes} {entry.mistakes === 1 ? "mistake" : "mistakes"}</span>
@@ -357,36 +336,23 @@ export default function ReportResults(props: {
                     })}
                 </div>
 
-                <div className="flex flex-row flex-wrap justify-between gap-2 text-xs text-foregroundGrey">
-                    <span>
-                        {strongest && weakest ? (
-                            <>
-                                Strongest: <span className="font-bold text-foreground">{strongest.label}</span>
-                                {summary.estimatedElo !== null && strongest.entry.elo !== null ? ` (${strongest.entry.elo >= summary.estimatedElo ? "+" : ""}${strongest.entry.elo - summary.estimatedElo} vs overall)` : ""}
-                                {" · "}Weakest: <span className="font-bold text-foreground">{weakest.label}</span>
-                                {summary.estimatedElo !== null && weakest.entry.elo !== null ? ` (${weakest.entry.elo >= summary.estimatedElo ? "+" : ""}${weakest.entry.elo - summary.estimatedElo} vs overall)` : ""}
-                            </>
-                        ) : "Play games with 3+ rated moves in at least two phases to compare them."}
-                    </span>
-                    <span>Bars scaled 0–3000 Elo · marker is the overall rating · short phases, especially the endgame, stay conservative</span>
-                </div>
             </div>
 
             {summary.timeClasses.length ? (
                 <div id="time-classes" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2 scroll-mt-4">
                     <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                         <h2 className="font-extrabold text-lg text-foreground">Time classes</h2>
-                        <span className="text-xs text-foregroundGrey">Accuracy and rating by game speed</span>
+                        <span className="text-xs text-foregroundGrey">Accuracy by game speed</span>
                     </div>
                     <div className="grid grid-cols-2 vertical:grid-cols-4 gap-2">
                         {summary.timeClasses.map(entry => (
                             <div key={entry.timeClass} className="bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-0.5 min-w-0">
                                 <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey truncate">{capitalize(entry.timeClass)}</span>
                                 <span className="text-xl font-extrabold leading-none text-foreground">
-                                    {entry.elo ?? "—"}{entry.elo !== null ? <span className="text-xs font-bold text-foregroundGrey"> Elo</span> : ""}
+                                    {entry.accuracy === null ? "—" : `${entry.accuracy.toFixed(1)}%`}
                                 </span>
                                 <span className="text-[11px] text-foregroundGrey truncate">
-                                    {entry.accuracy === null ? "—" : `${entry.accuracy.toFixed(1)}%`} · {entry.games} {entry.games === 1 ? "game" : "games"}{entry.games < 3 ? " · small sample" : ""}
+                                    {entry.games} {entry.games === 1 ? "game" : "games"}{entry.games < 3 ? " · small sample" : ""}
                                 </span>
                             </div>
                         ))}
@@ -397,27 +363,45 @@ export default function ReportResults(props: {
             <div id="charts" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
                 <SkillTrend skill={summary.skill} />
                 <FideEloChart games={summary.games} accountGames={accountGames} />
-                {summary.skill.daily.length ? (
-                    <div className="vertical:col-span-2 min-w-0">
-                        <SkillDailyChart points={summary.skill.daily} />
-                    </div>
-                ) : ""}
             </div>
 
-            <div id="patterns" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
+            <div id="move-types" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
                 <MovePie counts={summary.moveCounts} games={summary.games.length} />
-                <StrengthRadar summary={summary} accountGames={accountGames} />
+                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+                    <div className="flex flex-row justify-between items-center gap-2">
+                        <h2 className="font-extrabold text-lg text-foreground">Brilliants</h2>
+                        <RatingSVG rating="genius" size={26} />
+                    </div>
+                    <div className="flex flex-row items-baseline gap-2">
+                        <span className="text-4xl font-extrabold text-highlightGenius leading-none">{summary.totalBrilliants}</span>
+                        <span className="text-xs text-foregroundGrey">total</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
+                            <span className="font-extrabold text-lg text-highlightGenius">{summary.brilliantBreakdown.genius}</span>
+                            <span className="text-[11px] text-foregroundGrey">Genius</span>
+                        </div>
+                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
+                            <span className="font-extrabold text-lg text-highlightTacticalBrilliant">{summary.brilliantBreakdown.tactical}</span>
+                            <span className="text-[11px] text-foregroundGrey">Tactical</span>
+                        </div>
+                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
+                            <span className="font-extrabold text-lg text-highlightTerminalBrilliant">{summary.brilliantBreakdown.terminal}</span>
+                            <span className="text-[11px] text-foregroundGrey">Terminal</span>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <section id="metrics" className="flex flex-col gap-3 scroll-mt-4">
                 <ReportMetrics summary={summary} />
             </section>
 
-            <div id="best-game" className="grid grid-cols-1 vertical:grid-cols-3 gap-3 scroll-mt-4">
-                <div className="vertical:col-span-2 bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
+            <div id="best-game" className="scroll-mt-4">
+                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
                     <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                         <h2 className="font-extrabold text-lg text-foreground">Best and worst game</h2>
-                        <span className="text-xs text-foregroundGrey">By quick-scan rating</span>
+                        <span className="text-xs text-foregroundGrey">By game rating</span>
                     </div>
                     {bestGame ? (
                         <div className="flex flex-row flex-wrap items-center gap-4">
@@ -450,31 +434,6 @@ export default function ReportResults(props: {
                             <a className="text-sm font-bold text-backgroundBoxBoxHighlightedHover hover:underline" href={worstGame.url} target="_blank" rel="noreferrer">View game ↗</a>
                         </div>
                     ) : ""}
-                </div>
-
-                <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
-                    <div className="flex flex-row justify-between items-center gap-2">
-                        <h2 className="font-extrabold text-lg text-foreground">Brilliants</h2>
-                        <RatingSVG rating="genius" size={26} />
-                    </div>
-                    <div className="flex flex-row items-baseline gap-2">
-                        <span className="text-4xl font-extrabold text-highlightGenius leading-none">{summary.totalBrilliants}</span>
-                        <span className="text-xs text-foregroundGrey">total</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
-                            <span className="font-extrabold text-lg text-highlightGenius">{summary.brilliantBreakdown.genius}</span>
-                            <span className="text-[11px] text-foregroundGrey">Genius</span>
-                        </div>
-                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
-                            <span className="font-extrabold text-lg text-highlightTacticalBrilliant">{summary.brilliantBreakdown.tactical}</span>
-                            <span className="text-[11px] text-foregroundGrey">Tactical</span>
-                        </div>
-                        <div className="flex flex-col items-center bg-backgroundBoxBox rounded-borderRoundness py-2">
-                            <span className="font-extrabold text-lg text-highlightTerminalBrilliant">{summary.brilliantBreakdown.terminal}</span>
-                            <span className="text-[11px] text-foregroundGrey">Terminal</span>
-                        </div>
-                    </div>
                 </div>
             </div>
 
@@ -549,7 +508,7 @@ export default function ReportResults(props: {
                                 <th className="py-2 px-2 font-bold">Result</th>
                                 <th className="py-2 px-2 font-bold text-right" title="Opening / middlegame / endgame accuracy">O / M / E</th>
                                 <th className="py-2 px-2 font-bold text-right">Accuracy</th>
-                                <th className="py-2 px-2 font-bold text-right">Rating</th>
+                                <th className="py-2 px-2 font-bold text-right">Game Elo</th>
                                 <th className="py-2 pl-2 pr-3 font-bold text-right">Brilliants</th>
                             </tr>
                         </thead>
