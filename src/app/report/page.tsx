@@ -5,7 +5,7 @@ import ConfigContextProvider from "@/context/config"
 
 export const metadata: Metadata = {
     title: "Player Report - MESO Chess",
-    description: "Scan a Chess.com player's games for accuracy trends, a FIDE-style Elo over time with a 3-month projection, a strengths-and-weaknesses radar, a move-type breakdown, brilliant moves, opening, middlegame and endgame ratings, time-class breakdowns, their best game and an estimated playing Elo.",
+    description: "Scan a Chess.com player's games for a skill index over time with a color-coded chess level meter, a day-by-day skill graph, a FIDE-style Elo over time with a 3-month projection, a strengths-and-weaknesses radar, a move-type breakdown, brilliant moves, opening, middlegame and endgame ratings, time-class breakdowns, their best game and an estimated playing Elo.",
 }
 
 export default function ReportPage() {

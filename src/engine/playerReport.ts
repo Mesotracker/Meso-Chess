@@ -1,5 +1,7 @@
 import { accuracyToElo, accuracyToPhaseElo, avg, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
 import type { accuracyStateSummary } from "./accuracy"
+import { buildSkillSummary } from "./skillIndex"
+import type { ReportSkillSummary } from "./skillIndex"
 import { cacheGet, cacheSet } from "./cache"
 import { findOpening, getOpeningBookIndex } from "./openings"
 import { expectedScoreFor, performanceRatingFromScore, standardDeviation } from "./ratingStats"
@@ -184,6 +186,7 @@ export interface ReportSummary {
     totalRatedMoves: number,
     estimatedElo: number | null,
     eloInterval: { low: number, high: number } | null,
+    skill: ReportSkillSummary,
     totalBrilliants: number,
     gamesWithBrilliants: number,
     brilliantBreakdown: Omit<ReportBrilliants, "total">,
@@ -1005,6 +1008,7 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         totalRatedMoves,
         estimatedElo,
         eloInterval,
+        skill: buildSkillSummary(games),
         totalBrilliants,
         gamesWithBrilliants,
         brilliantBreakdown,

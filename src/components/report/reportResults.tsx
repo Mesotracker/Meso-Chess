@@ -5,10 +5,14 @@ import { useMemo, useState } from "react"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportGame, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
+import { formatSkillIndex, SKILL_INDEX_FORMULA_TEXT } from "@/engine/skillIndex"
 import RatingSVG from "../svg/rating"
 import RatingMethodology from "./ratingMethodology"
 import MovePie from "./movePie"
-import ReportTrend from "./reportTrend"
+import SkillMeter from "./skillMeter"
+import SkillTrend from "./skillTrend"
+import SkillDailyChart from "./skillDailyChart"
+import SkillStudy from "./skillStudy"
 import FideEloChart from "./fideEloChart"
 import StrengthRadar from "./strengthRadar"
 import ReportMetrics from "./reportMetrics"
@@ -217,6 +221,7 @@ export default function ReportResults(props: {
             <nav aria-label="Report sections" className="flex flex-row flex-wrap gap-1.5">
                 {[
                     ["overview", "Overview"],
+                    ["skill", "Skill"],
                     ["phases", "Phases"],
                     ["time-classes", "Time classes"],
                     ["charts", "Charts"],
@@ -261,6 +266,49 @@ export default function ReportResults(props: {
                     detail={`${record.wins}W · ${record.draws}D · ${record.losses}L`}
                 />
             </div>
+
+            <section id="skill" className="flex flex-col gap-3 scroll-mt-4">
+                <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
+                    <SkillMeter skill={summary.skill} />
+                    <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 min-w-0">
+                        <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
+                            <h2 className="font-extrabold text-lg text-foreground">Skill index breakdown</h2>
+                            <span className="text-xs text-foregroundGrey">Inputs to the current index</span>
+                        </div>
+                        {summary.skill.games > 0 ? (
+                            <>
+                                <div className="flex flex-row flex-wrap items-baseline gap-2">
+                                    <span className="text-4xl font-extrabold leading-none" style={{ color: summary.skill.level.color }}>{formatSkillIndex(summary.skill.index)}</span>
+                                    <span className="text-sm font-extrabold" style={{ color: summary.skill.level.color }}>{summary.skill.level.label}</span>
+                                </div>
+                                <div className="grid grid-cols-2 navTop:grid-cols-3 gap-2">
+                                    {[
+                                        { label: "Estimated Elo", value: `${summary.skill.inputs.elo}`, detail: "Median game rating" },
+                                        { label: "Wins", value: `${summary.skill.inputs.wins}`, detail: `of ${summary.skill.games} rated games` },
+                                        { label: "Mean accuracy", value: `${summary.skill.inputs.meanAccuracy.toFixed(1)}%`, detail: "Weighted by rated moves" },
+                                        { label: "Great moves", value: `${summary.skill.inputs.greatMoves}`, detail: "Total in this range" },
+                                        { label: "Brilliants", value: `${summary.skill.inputs.brilliants}`, detail: "Total in this range" },
+                                        { label: "Rated games", value: `${summary.skill.games}`, detail: "Games in the index" },
+                                    ].map(item => (
+                                        <div key={item.label} className="bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-0.5 min-w-0">
+                                            <span className="text-[10px] uppercase tracking-wide font-bold text-foregroundGrey">{item.label}</span>
+                                            <span className="text-lg font-extrabold leading-none text-foreground">{item.value}</span>
+                                            <span className="text-[11px] text-foregroundGrey truncate">{item.detail}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                                <p className="text-xs text-foregroundGrey leading-snug">{summary.skill.level.description}</p>
+                                <p className="text-[11px] text-foregroundGrey leading-snug">Formula: {SKILL_INDEX_FORMULA_TEXT}. Losses add no win and no extra penalty.</p>
+                            </>
+                        ) : (
+                            <div className="h-[150px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">
+                                No rated games in this range yet.
+                            </div>
+                        )}
+                    </div>
+                </div>
+                <SkillStudy currentBandId={summary.skill.games > 0 ? summary.skill.level.id : undefined} />
+            </section>
 
             <div id="phases" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 scroll-mt-4">
                 <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
@@ -349,8 +397,13 @@ export default function ReportResults(props: {
             ) : ""}
 
             <div id="charts" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
-                <ReportTrend games={summary.trend} />
+                <SkillTrend skill={summary.skill} />
                 <FideEloChart games={summary.games} accountGames={accountGames} />
+                {summary.skill.daily.length ? (
+                    <div className="vertical:col-span-2 min-w-0">
+                        <SkillDailyChart points={summary.skill.daily} />
+                    </div>
+                ) : ""}
             </div>
 
             <div id="patterns" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
