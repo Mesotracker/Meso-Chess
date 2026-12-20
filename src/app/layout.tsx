@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import "./globals.css"
+import CoiServiceWorker from "@/components/coiServiceWorker"
 
 import { Roboto } from 'next/font/google'
 
@@ -24,6 +25,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html>
       <body className={`flex navTop:flex-row flex-col items-center justify-start h-screen w-screen overflow-x-hidden ${roboto.className}`}>
+        <CoiServiceWorker />
         {children}
       </body>
     </html>

@@ -121,6 +121,84 @@ export async function cacheDelete(key: string): Promise<void> {
     })
 }
 
+export async function cacheGetMany<T>(keys: string[]): Promise<Map<string, T>> {
+    const results = new Map<string, T>()
+    if (!keys.length) return results
+
+    const missing: string[] = []
+
+    for (const key of keys) {
+        const local = memory.get(key) as CacheEntry<T> | undefined
+        if (local) results.set(key, local.value)
+        else missing.push(key)
+    }
+
+    if (!missing.length) return results
+
+    const db = await openDb()
+    if (!db) return results
+
+    return new Promise(resolve => {
+        try {
+            const store = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME)
+            let remaining = missing.length
+
+            const finish = () => {
+                remaining--
+                if (remaining <= 0) resolve(results)
+            }
+
+            for (const key of missing) {
+                const request = store.get(key)
+
+                request.onsuccess = () => {
+                    const entry = request.result as CacheEntry<T> | undefined
+
+                    if (entry && typeof entry.at === "number") {
+                        memory.set(key, entry)
+                        results.set(key, entry.value)
+                    }
+
+                    finish()
+                }
+                request.onerror = finish
+            }
+        } catch {
+            resolve(results)
+        }
+    })
+}
+
+export async function cacheSetMany<T>(entries: { key: string, value: T }[]): Promise<void> {
+    if (!entries.length) return
+
+    const at = Date.now()
+
+    for (const entry of entries) {
+        memory.set(entry.key, { value: entry.value, at })
+    }
+
+    const db = await openDb()
+    if (!db) return
+
+    return new Promise(resolve => {
+        try {
+            const transaction = db.transaction(STORE_NAME, "readwrite")
+            const store = transaction.objectStore(STORE_NAME)
+
+            for (const entry of entries) {
+                store.put({ value: entry.value, at }, entry.key)
+            }
+
+            transaction.oncomplete = () => resolve()
+            transaction.onerror = () => resolve()
+            transaction.onabort = () => resolve()
+        } catch {
+            resolve()
+        }
+    })
+}
+
 // Memory-only helper for data that is cheap to fetch and should not persist.
 export function clearMemoryCache() {
     memory.clear()

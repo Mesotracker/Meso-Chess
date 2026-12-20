@@ -7,9 +7,10 @@ import Clock from "./clock"
 import Name from "./name"
 import Evaluation from "./evaluation"
 import { AnalyzeContext, CustomLine } from "@/context/analyze"
-import { formatSquare, getCastle, invertColor, move, openings, parseMove, parsePGN, parsePosition, prepareStockfish, result, square } from "@/engine/stockfish"
+import { createEngineWorker, createReviewPool, formatSquare, getCastle, getEngineSettings, invertColor, move, openings, parseMove, parsePGNWithPool, parsePosition, prepareStockfish, result, square } from "@/engine/stockfish"
+import type { ReviewWorkerPool } from "@/engine/stockfish"
 import { Chess, PieceSymbol, WHITE } from "chess.js"
-import { getAproxMemory, wasmSupported, wasmThreadsSupported } from "@/engine/wasmChecks"
+import { wasmSupported, wasmThreadsSupported } from "@/engine/wasmChecks"
 import { pushPageWarning, pushPageError } from "@/components/errors/pageErrors"
 import { ErrorsContext } from "@/context/errors"
 import { maxVertical, navTop } from "../../../tailwind.config"
@@ -200,25 +201,15 @@ export default function Game() {
                 if (!wasmSupported()) {
                     // Web Assembly not Supported
                     pushPageWarning(setErrors, NOT_SUPPORTED_WASM_WARNING[0], NOT_SUPPORTED_WASM_WARNING[1])
-                    engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish-asm.js`)
-                } else {
-                    // Web Assembly Threads not Supported
-                    // pushPageWarning(setErrors, NOT_SUPPORTED_WASM_THREADS_WARNING[0], NOT_SUPPORTED_WASM_THREADS_WARNING[1])
-                    engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish-single.js`)
                 }
-            } else {
-                // Supported
-                engineWorkerRef.current = new window.Worker(`${process.env.NEXT_PUBLIC_BASE_PATH}/engine/stockfish.js`)
             }
+
+            engineWorkerRef.current = createEngineWorker(true)
 
             stockfish = engineWorkerRef.current
             if (!stockfish) return
 
-            // Many small threads make phones hot and can slow the search down.
-            // Two threads keep mobile smooth while a desktop can use more.
-            const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
-            const threads = Math.max(1, Math.min(navigator.hardwareConcurrency ?? 1, isMobile ? 2 : 4))
-            const hash = Math.min(isMobile ? 64 : 256, Math.floor(getAproxMemory() / 8))
+            const { threads, hash } = getEngineSettings()
 
             errorTimeout = setTimeout(() => pushPageError(setErrors, 'The browser is having some troubles loading Stockfish', "If the app doesn't work properly try restarting the browser."), 15000)
             prepareStockfish(stockfish, threads, hash)
@@ -440,6 +431,7 @@ export default function Game() {
         }
 
         let applied = false
+        let pool: ReviewWorkerPool | null = null
 
         try {
             const [bookResult, cached] = await Promise.all([
@@ -473,8 +465,11 @@ export default function Game() {
                 return
             }
 
-            const { metadata, moves } = await parsePGN(
-                stockfish,
+            pool = await createReviewPool(stockfish, getEngineSettings(), signal)
+            if (signal.aborted) throw new Error('canceled')
+
+            const { metadata, moves } = await parsePGNWithPool(
+                pool.workers,
                 pgn,
                 depth,
                 book,
@@ -518,6 +513,7 @@ export default function Game() {
 
             setPageState('default')
         } finally {
+            pool?.close()
             setProgress(0)
             setAnalysisStep({ current: 0, total: 0 })
             if (applied) setMoveNumber(0)

@@ -3,6 +3,8 @@ import { Chess, Color, KING, Move, PieceSymbol, Square, WHITE } from "chess.js";
 import { getAllowedDiscoveredAttacks, getAllowedForks, getEnPrisePieces, getTacticalMotifs, getWinningMajorCapture, PIECE_VALUES } from "./tactics";
 import type { DiscoveredAttack, HangingMajor, TacticalMotifs, Target } from "./tactics";
 import type { moveRating } from "./ratings";
+import { getAproxMemory, wasmSupported, wasmThreadsSupported } from "./wasmChecks";
+import { cacheGet, cacheGetMany, cacheSet, cacheSetMany } from "./cache";
 
 export type { moveRating };
 
@@ -264,6 +266,53 @@ function getCriticalComment(commentNumber: number, hangingMajor: HangingMajor | 
     return COMMENTS.critical[commentNumber]
 }
 
+export interface EngineSettings {
+    threads: number,
+    hash: number,
+    isMobile: boolean,
+}
+
+export function getEngineSettings(): EngineSettings {
+    const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+    // Many small threads make phones hot and can slow the search down.
+    // Two threads keep mobile smooth while a desktop can use more.
+    const threads = Math.max(1, Math.min(navigator.hardwareConcurrency ?? 1, isMobile ? 2 : 4))
+    const hash = Math.min(isMobile ? 64 : 256, Math.floor(getAproxMemory() / 8))
+
+    return { threads, hash, isMobile }
+}
+
+// The main engine uses shared memory threads when the browser allows it. The
+// review pool uses single-threaded engines so each position can run on its own
+// core without needing special response headers.
+export function createEngineWorker(allowThreads: boolean) {
+    const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
+    let file = "stockfish-asm.js"
+
+    if (allowThreads && wasmThreadsSupported()) file = "stockfish.js"
+    else if (wasmSupported()) file = "stockfish-single.js"
+
+    return new window.Worker(`${basePath}/engine/${file}`)
+}
+
+// Chess.com runs Game Review with a fixed number of nodes (positions the
+// engine looks at) per move instead of a fixed depth. A node budget keeps the
+// time per position predictable, even in sharp positions.
+const NODES_AT_DEPTH_12 = 60_000
+
+export function nodeBudgetForDepth(depth: number) {
+    const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 12
+    const budget = NODES_AT_DEPTH_12 * Math.pow(2, (safeDepth - 12) / 3)
+
+    return Math.max(2000, Math.round(budget / 1000) * 1000)
+}
+
+// Opening book moves only need a light search for the evaluation graph and
+// the best-move arrow. The Book label itself comes from the opening book.
+export function bookNodeBudgetForDepth(depth: number) {
+    return Math.max(4000, Math.round(nodeBudgetForDepth(depth) / 5 / 1000) * 1000)
+}
+
 async function setHashValue(stockfish: Worker, hash: number) {
     let lastHash = hash
 
@@ -288,12 +337,16 @@ async function setHashValue(stockfish: Worker, hash: number) {
     stockfish.postMessage(`setoption name Hash value ${hash}`)
 }
 
-export async function prepareStockfish(stockfish: Worker, threads: number, hash: number) {
-    await waitTillReady(stockfish)
+export async function prepareStockfish(stockfish: Worker, threads: number, hash: number, signal?: AbortSignal) {
+    await waitTillReady(stockfish, signal)
+
+    if (signal?.aborted) throw new Error('canceled')
 
     stockfish.postMessage("uci")
     stockfish.postMessage(`setoption name Threads value ${threads}`)
     await setHashValue(stockfish, hash)
+    // Wait for the options to be applied before the first search starts.
+    await waitTillReady(stockfish, signal)
 }
 
 export function invertColor(color: Color): Color {
@@ -367,8 +420,8 @@ function formatStaticEval(evaluation: string) {
     return staticEval
 }
 
-async function getBestMove(program: Worker, depth: number, signal: AbortSignal): Promise<{ bestMove: square[], coronation?: PieceSymbol, staticEval: string[] }> {
-    program.postMessage(`go depth ${depth}`)
+async function getBestMove(program: Worker, nodes: number, signal: AbortSignal): Promise<{ bestMove: square[], coronation?: PieceSymbol, staticEval: string[] }> {
+    program.postMessage(`go nodes ${nodes}`)
 
     let staticEval: string[] = ["cp", "0"]
     return new Promise((resolve, reject) => {
@@ -707,33 +760,41 @@ interface CachedSearch {
     bestMoveCoronation?: PieceSymbol,
 }
 
-// Opening positions repeat across games. Keep the engine result for each
-// position and depth so a new game does not search the same position again.
-const searchCache = new Map<string, CachedSearch>()
-const SEARCH_CACHE_LIMIT = 40000
+// Positions repeat inside a game, in the opening and across games. The memory
+// cache answers at once and IndexedDB keeps the results across reloads.
+const POSITION_CACHE_VERSION = 1
 
-async function analyze(program: Worker, fen: string, depth: number, signal: AbortSignal) {
+function positionCacheKey(fen: string, nodes: number) {
+    return `position-search:v${POSITION_CACHE_VERSION}:${nodes}:${fen}`
+}
+
+function isCachedSearch(value: unknown): value is CachedSearch {
+    if (!value || typeof value !== "object") return false
+
+    const candidate = value as Partial<CachedSearch>
+    return Array.isArray(candidate.bestMove) && Array.isArray(candidate.staticEval)
+}
+
+async function analyze(program: Worker, fen: string, depth: number, signal: AbortSignal, book = false) {
     if (signal.aborted) throw new Error('cancelled')
 
-    const key = `${depth}:${fen}`
-    const cached = searchCache.get(key)
-    if (cached) {
+    const nodes = book ? bookNodeBudgetForDepth(depth) : nodeBudgetForDepth(depth)
+    const key = positionCacheKey(fen, nodes)
+    const cached = await cacheGet<CachedSearch>(key)
+
+    if (signal.aborted) throw new Error('cancelled')
+
+    if (isCachedSearch(cached)) {
         return { bestMove: cached.bestMove, staticEval: cached.staticEval, bestMoveCoronation: cached.bestMoveCoronation }
     }
 
     program.postMessage(`position fen ${fen}`)
 
     try {
-        const { bestMove, staticEval, coronation } = await getBestMove(program, depth, signal)
+        const { bestMove, staticEval, coronation } = await getBestMove(program, nodes, signal)
         const result: CachedSearch = { bestMove, staticEval, bestMoveCoronation: coronation }
 
-        if (staticEval.length) {
-            if (searchCache.size >= SEARCH_CACHE_LIMIT) {
-                const oldest = searchCache.keys().next().value
-                if (oldest !== undefined) searchCache.delete(oldest)
-            }
-            searchCache.set(key, result)
-        }
+        if (staticEval.length) void cacheSet(key, result)
 
         return result
     } catch {
@@ -814,8 +875,10 @@ export function getCastle(san: string) {
     return san === 'O-O' ? 'k' : san === 'O-O-O' ? 'q' : undefined
 }
 
-export async function parseMove(stockfish: Worker, depth: number, move: Move, chess: Chess, previousStaticEvals: string[][], previousBestMoveSan: string | undefined, previousSacrifice: boolean, openings: openings, handleAbort: () => void, signal: AbortSignal): Promise<move> {
-    if (signal.aborted) handleAbort()
+// Turn a searched position into the move entry the review uses. This runs in
+// game order after the engine searches, so ratings still compare each move
+// with the positions before it.
+function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEvals: string[][], previousBestMoveSan: string | undefined, previousSacrifice: boolean, openings: openings): move {
     const movement: square[] = [move.from, move.to].map(square => {
         const { col, row } = formatSquare(square)
 
@@ -823,42 +886,38 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
     })
 
     const fen = move.after
-    chess.load(fen)
+    const board = new Chess(fen)
 
     const color = invertColor(move.color)
     const capture = move.captured
     const san = move.san
-
     const castle = getCastle(move.san)
 
-    let sacrifice, staticEval: string[], bestMove: square[] | undefined, forced, bestMoveCoronation
-    if (chess.isGameOver()) {
+    let sacrifice: boolean
+    let staticEval: string[]
+    let bestMove: square[] | undefined
+    let forced: boolean
+    let bestMoveCoronation: PieceSymbol | undefined
+
+    if (board.isGameOver()) {
         // Checkmate is a win for the mover, while stalemate and other terminal
         // draws are level. Terminal positions have no move to search either.
         sacrifice = false
-        staticEval = chess.isCheckmate() ? ["mate"] : ["cp", "0"]
+        staticEval = board.isCheckmate() ? ["mate"] : ["cp", "0"]
         bestMove = undefined
         forced = false
         bestMoveCoronation = undefined
     } else {
         sacrifice = move.promotion ? false : isSacrifice(move)
-
-        try {
-            ({ staticEval, bestMove, bestMoveCoronation } = await analyze(stockfish, move.after, depth, signal))
-        } catch {
-            handleAbort()
-            bestMove = undefined
-            staticEval = []
-            bestMoveCoronation = undefined
-        }
-
-        if (signal.aborted) handleAbort()
+        staticEval = search?.staticEval ?? []
+        bestMove = search?.bestMove?.length ? search.bestMove : undefined
+        bestMoveCoronation = search?.bestMoveCoronation
         forced = isForced(move)
     }
 
     const { moveRating, comment } = forced ? { moveRating: 'forced', comment: COMMENTS.forced[getRandomNumber(3)] } as { moveRating: moveRating, comment: string } : getMoveRating(staticEval, previousStaticEvals, previousBestMoveSan ?? "", move.san, move.after, move.color, sacrifice, previousSacrifice, openings, move)
 
-    if (chess.isGameOver()) bestMove = undefined
+    if (board.isGameOver()) bestMove = undefined
 
     const bestMoveSan = bestMove ? moveToSan(bestMove, bestMoveCoronation, fen) : undefined
 
@@ -887,21 +946,28 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
     }
 }
 
-export async function parsePosition(stockfish: Worker, chess: Chess, depth: number, signal: AbortSignal, handleAbort: () => void): Promise<move> {
-    const fen = chess.fen()
-    const color = chess.turn()
-
-    let analyzeObject
-    try {
-        analyzeObject = await analyze(stockfish, fen, depth, signal)
-    } catch {
-        handleAbort()
-        analyzeObject = { bestMove: [], staticEval: [] }
-    }
-
+export async function parseMove(stockfish: Worker, depth: number, move: Move, chess: Chess, previousStaticEvals: string[][], previousBestMoveSan: string | undefined, previousSacrifice: boolean, openings: openings, handleAbort: () => void, signal: AbortSignal): Promise<move> {
     if (signal.aborted) handleAbort()
 
-    const { bestMove, staticEval, bestMoveCoronation } = analyzeObject
+    const board = new Chess(move.after)
+    let search: CachedSearch | null = null
+
+    if (!board.isGameOver()) {
+        try {
+            search = await analyze(stockfish, move.after, depth, signal, Boolean(openings[move.after]))
+        } catch {
+            handleAbort()
+            search = { bestMove: [], staticEval: [] }
+        }
+
+        if (signal.aborted) handleAbort()
+    }
+
+    return finalizeMove(move, search, previousStaticEvals, previousBestMoveSan, previousSacrifice, openings)
+}
+
+function startMoveFromSearch(fen: string, color: Color, search: CachedSearch): move {
+    const { bestMove, staticEval, bestMoveCoronation } = search
 
     const bestMoveSan = moveToSan(bestMove, bestMoveCoronation, fen)
 
@@ -923,169 +989,505 @@ export async function parsePosition(stockfish: Worker, chess: Chess, depth: numb
     }
 }
 
-export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
-    return new Promise(async (resolve, reject) => {
+export async function parsePosition(stockfish: Worker, chess: Chess, depth: number, signal: AbortSignal, handleAbort: () => void): Promise<move> {
+    const fen = chess.fen()
+    const color = chess.turn()
+
+    let search: CachedSearch
+    try {
+        search = await analyze(stockfish, fen, depth, signal)
+    } catch {
+        handleAbort()
+        search = { bestMove: [], staticEval: [] }
+    }
+
+    if (signal.aborted) handleAbort()
+
+    return startMoveFromSearch(fen, color, search)
+}
+
+export interface ReviewWorkerPool {
+    workers: Worker[],
+    close: () => void,
+}
+
+// Helper workers take a few seconds to load the 72 MB engine. Keep them warm
+// for a short time so a later review in the same session starts at once.
+const WARM_POOL_MS = 120_000
+let warmHelpers: Worker[] = []
+let warmCleanup: ReturnType<typeof setTimeout> | undefined
+
+function clearWarmCleanup() {
+    if (warmCleanup) clearTimeout(warmCleanup)
+    warmCleanup = undefined
+}
+
+function terminateWorker(worker: Worker) {
+    try {
+        worker.postMessage("stop")
+        worker.terminate()
+    } catch {
+        // The worker may already be gone.
+    }
+}
+
+function scheduleWarmCleanup() {
+    clearWarmCleanup()
+
+    warmCleanup = setTimeout(() => {
+        for (const worker of warmHelpers) terminateWorker(worker)
+        warmHelpers = []
+        warmCleanup = undefined
+    }, WARM_POOL_MS)
+}
+
+function checkWorkerReady(worker: Worker, timeoutMs = 2000): Promise<boolean> {
+    return new Promise(resolve => {
         let settled = false
 
-        function rejectOnce(error: Error) {
+        const finish = (ok: boolean) => {
             if (settled) return
             settled = true
-            reject(error)
+            clearTimeout(timer)
+            worker.removeEventListener("message", onMessage)
+            worker.removeEventListener("error", onError)
+            resolve(ok)
         }
 
-        function handleAbort() {
-            signal.removeEventListener('abort', handleAbort)
-            setProgress(0)
-            rejectOnce(new Error('canceled'))
+        const onMessage = (event: MessageEvent) => {
+            if (event.data === "readyok") finish(true)
         }
+        const onError = () => finish(false)
+        const timer = setTimeout(() => finish(false), timeoutMs)
 
-        signal.addEventListener('abort', handleAbort)
+        worker.addEventListener("message", onMessage)
+        worker.addEventListener("error", onError)
+        worker.postMessage("isready")
+    })
+}
 
-        const chess = new Chess()
+// Game review positions do not depend on each other, so they can run at the
+// same time on a few single-threaded engines. This scales close to linearly
+// with the number of workers, unlike adding threads to one search.
+export async function createReviewPool(primary: Worker, settings: EngineSettings, signal?: AbortSignal): Promise<ReviewWorkerPool> {
+    const cores = navigator.hardwareConcurrency ?? 2
+    const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
 
-        const pgn = clearPgn(rawPgn)
+    let poolSize = settings.isMobile
+        ? Math.min(2, Math.max(1, cores))
+        : cores <= 1 ? 1 : Math.min(4, Math.max(2, cores - 1))
+
+    if (typeof deviceMemory === "number") {
+        if (deviceMemory <= 2) poolSize = Math.min(poolSize, 1)
+        else if (deviceMemory <= 4) poolSize = Math.min(poolSize, 2)
+    }
+
+    if (!wasmSupported()) poolSize = 1
+    if (poolSize <= 1) return { workers: [primary], close: () => { } }
+
+    // With shared memory threads the main engine already uses several cores,
+    // and one node-limited search keeps all of them busy. Extra workers would
+    // only load more copies of the engine without adding speed.
+    if (wasmThreadsSupported()) return { workers: [primary], close: () => { } }
+
+    const helperHash = settings.isMobile ? 16 : 32
+    const helperCount = poolSize - 1
+
+    const taken = warmHelpers.splice(0, helperCount)
+    if (!warmHelpers.length) clearWarmCleanup()
+
+    const checks = await Promise.all(taken.map(worker => checkWorkerReady(worker)))
+    const reused: Worker[] = []
+
+    for (let i = 0; i < taken.length; i++) {
+        if (checks[i]) reused.push(taken[i])
+        else terminateWorker(taken[i])
+    }
+
+    const missing = Math.max(0, helperCount - reused.length)
+
+    const attempts = await Promise.all(Array.from({ length: missing }, async () => {
+        if (signal?.aborted) return null
+
+        let worker: Worker | null = null
 
         try {
-            chess.loadPgn(pgn)
-        } catch {
-            rejectOnce(new Error('pgn'))
-            return
-        }
+            worker = createEngineWorker(false)
+            await prepareStockfish(worker, 1, helperHash, signal)
 
-        const headers = chess.header()
-
-        const players = getPlayers(headers)
-        const time = getTime(headers)
-        const result = getResult(headers, pgn)
-
-        const history = chess.history({ verbose: true })
-
-        const totalMoves = history.length
-        let progress = 0
-
-        const metadata = { players, time, result }
-
-        const moves: move[] = []
-
-        cleanStockfish(stockfish)
-        try {
-            await waitTillReady(stockfish, signal)
-        } catch {
-            handleAbort()
-            return
-        }
-
-        if (signal.aborted) {
-            handleAbort()
-            return
-        }
-
-        let moveNumber = 0, previousBestMoveSan, previousSacrifice = false, previousStaticEvals: string[][] = []
-        for (const move of history) {
-            if (signal.aborted) {
-                handleAbort()
-                return
+            if (signal?.aborted) {
+                worker.postMessage("stop")
+                worker.terminate()
+                return null
             }
 
-            if (moveNumber === 0) {
-                chess.load(move.before)
-                const {
-                    fen,
-                    bestMove,
-                    bestMoveSan,
-                    color,
-                    sacrifice,
-                    previousStaticEvals: newPreviousStaticEvals,
-                    whiteEval,
-                    mateInWhite,
-                } = await parsePosition(stockfish, chess, depth, signal, handleAbort)
+            return worker
+        } catch {
+            try {
+                worker?.postMessage("stop")
+                worker?.terminate()
+            } catch {
+                // The worker may not have started.
+            }
+            return null
+        }
+    }))
 
-                if (!newPreviousStaticEvals) return
+    const created = attempts.filter((worker): worker is Worker => worker !== null)
+    const helpers = [...reused, ...created]
 
-                moves.push({
-                    fen,
-                    bestMove,
-                    bestMoveSan,
-                    color,
-                    sacrifice,
-                    previousStaticEvals: newPreviousStaticEvals,
-                    whiteEval,
-                    mateInWhite,
-                })
+    const terminateHelpers = () => {
+        for (const worker of helpers) terminateWorker(worker)
+    }
 
-                onMove?.(moves[moves.length - 1], moves.length - 1, totalMoves + 1)
+    if (signal?.aborted) {
+        terminateHelpers()
+        throw new Error("canceled")
+    }
 
-                if (signal.aborted) {
-                    handleAbort()
-                    return
+    if (!helpers.length) return { workers: [primary], close: () => { } }
+
+    try {
+        // The primary engine runs as one single-threaded pool worker while the
+        // review runs. Its normal thread count comes back when the pool closes.
+        primary.postMessage("setoption name Threads value 1")
+        await waitTillReady(primary, signal)
+    } catch (error) {
+        terminateHelpers()
+        try {
+            primary.postMessage("stop")
+            primary.postMessage(`setoption name Threads value ${settings.threads}`)
+        } catch {
+            // The primary worker may already be gone.
+        }
+        throw error
+    }
+
+    let closed = false
+
+    const close = () => {
+        if (closed) return
+        closed = true
+
+        for (const worker of helpers) {
+            try {
+                worker.postMessage("stop")
+                worker.postMessage("ucinewgame")
+            } catch {
+                // The worker may already be gone.
+            }
+        }
+
+        warmHelpers.push(...helpers)
+        while (warmHelpers.length > 4) {
+            const extra = warmHelpers.shift()
+            if (extra) terminateWorker(extra)
+        }
+        scheduleWarmCleanup()
+
+        try {
+            primary.postMessage("stop")
+            primary.postMessage(`setoption name Threads value ${settings.threads}`)
+            primary.postMessage("ucinewgame")
+            primary.postMessage("isready")
+        } catch {
+            // The page may be closing.
+        }
+    }
+
+    return { workers: [primary, ...helpers], close }
+}
+
+export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
+    const chess = new Chess()
+
+    const pgn = clearPgn(rawPgn)
+
+    try {
+        chess.loadPgn(pgn)
+    } catch {
+        throw new Error('pgn')
+    }
+
+    const headers = chess.header()
+
+    const players = getPlayers(headers)
+    const time = getTime(headers)
+    const result = getResult(headers, pgn)
+
+    const history = chess.history({ verbose: true })
+
+    const totalMoves = history.length
+
+    const metadata = { players, time, result }
+
+    const moves: move[] = []
+
+    if (signal.aborted) {
+        setProgress(0)
+        throw new Error('canceled')
+    }
+
+    if (!totalMoves) return { metadata, moves }
+
+    const startBoard = new Chess(history[0].before)
+    const startFen = startBoard.fen()
+    const startColor = startBoard.turn()
+    const startTerminal = startBoard.isGameOver()
+    const fullNodes = nodeBudgetForDepth(depth)
+    const bookNodes = bookNodeBudgetForDepth(depth)
+
+    interface SearchSlot {
+        fen: string,
+        nodes: number,
+        terminal: boolean,
+        cacheKey: string,
+        color?: Color,
+    }
+
+    const slots: SearchSlot[] = [{
+        fen: startFen,
+        nodes: fullNodes,
+        terminal: startTerminal,
+        cacheKey: startTerminal ? "" : positionCacheKey(startFen, fullNodes),
+        color: startColor,
+    }]
+
+    for (const entry of history) {
+        const board = new Chess(entry.after)
+        const terminal = board.isGameOver()
+        // Book moves still get a light search for the evaluation graph and the
+        // best-move arrow, but they no longer cost a full search.
+        const book = !terminal && Boolean(openings[entry.after])
+        const nodes = book ? bookNodes : fullNodes
+
+        slots.push({
+            fen: entry.after,
+            nodes,
+            terminal,
+            cacheKey: terminal ? "" : positionCacheKey(entry.after, nodes),
+        })
+    }
+
+    let stopAll = () => { }
+    let abortSearches = () => { }
+
+    const onAbort = () => {
+        abortSearches()
+        stopAll()
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true })
+
+    try {
+        for (const worker of workers) cleanStockfish(worker)
+
+        try {
+            await Promise.all(workers.map(worker => waitTillReady(worker, signal)))
+        } catch {
+            throw new Error('canceled')
+        }
+
+        if (signal.aborted) throw new Error('canceled')
+
+        const cacheKeys = Array.from(new Set(slots.map(slot => slot.cacheKey).filter(Boolean)))
+        const cached = await cacheGetMany<CachedSearch>(cacheKeys)
+
+        if (signal.aborted) throw new Error('canceled')
+
+        interface SearchTask {
+            cacheKey: string,
+            fen: string,
+            nodes: number,
+            resolve: (result: CachedSearch) => void,
+            reject: (error: Error) => void,
+            settled: boolean,
+        }
+
+        const queue: SearchTask[] = []
+        const promiseByKey = new Map<string, Promise<CachedSearch>>()
+        const promises: Promise<CachedSearch | null>[] = []
+        const persistEntries = new Map<string, { key: string, value: CachedSearch }>()
+
+        for (const slot of slots) {
+            if (slot.terminal) {
+                promises.push(Promise.resolve(null))
+                continue
+            }
+
+            const key = `${slot.nodes}:${slot.fen}`
+            let promise = promiseByKey.get(key)
+
+            if (!promise) {
+                const cachedValue = cached.get(slot.cacheKey)
+
+                if (isCachedSearch(cachedValue)) {
+                    promise = Promise.resolve(cachedValue)
+                } else {
+                    let resolveTask!: (result: CachedSearch) => void
+                    let rejectTask!: (error: Error) => void
+
+                    promise = new Promise<CachedSearch>((resolve, reject) => {
+                        resolveTask = resolve
+                        rejectTask = reject
+                    })
+                    // A failed search can leave later promises without an awaiter.
+                    void promise.catch(() => { })
+
+                    queue.push({
+                        cacheKey: slot.cacheKey,
+                        fen: slot.fen,
+                        nodes: slot.nodes,
+                        resolve: resolveTask,
+                        reject: rejectTask,
+                        settled: false,
+                    })
                 }
 
-                previousStaticEvals = newPreviousStaticEvals
+                promiseByKey.set(key, promise)
+            }
+
+            promises.push(promise)
+        }
+
+        const controller = new AbortController()
+        let failure: Error | null = null
+        let nextTask = 0
+
+        stopAll = () => {
+            for (const worker of workers) {
+                try {
+                    worker.postMessage("stop")
+                } catch {
+                    // The worker may already be gone.
+                }
+            }
+        }
+
+        const rejectPending = (error: Error) => {
+            for (const task of queue) {
+                if (task.settled) continue
+                task.settled = true
+                task.reject(error)
+            }
+        }
+
+        abortSearches = () => {
+            controller.abort()
+            rejectPending(new Error('canceled'))
+        }
+
+        const fail = (error: unknown) => {
+            if (failure) return
+
+            failure = error instanceof Error ? error : new Error('search failed')
+            controller.abort()
+            stopAll()
+            rejectPending(failure)
+        }
+
+        async function runWorker(worker: Worker) {
+            while (!failure && !controller.signal.aborted) {
+                const taskIndex = nextTask++
+                if (taskIndex >= queue.length) return
+
+                const task = queue[taskIndex]
+                if (task.settled) continue
+
+                try {
+                    worker.postMessage(`position fen ${task.fen}`)
+                    const outcome = await getBestMove(worker, task.nodes, controller.signal)
+
+                    if (task.settled) continue
+
+                    const searchResult: CachedSearch = {
+                        bestMove: outcome.bestMove,
+                        staticEval: outcome.staticEval,
+                        bestMoveCoronation: outcome.coronation,
+                    }
+
+                    task.settled = true
+
+                    if (searchResult.staticEval.length) {
+                        persistEntries.set(task.cacheKey, { key: task.cacheKey, value: searchResult })
+                    }
+
+                    task.resolve(searchResult)
+                } catch (error) {
+                    fail(error)
+                    return
+                }
+            }
+        }
+
+        const runners = workers.map(worker => runWorker(worker))
+
+        let previousBestMoveSan: string | undefined
+        let previousSacrifice = false
+        let previousStaticEvals: string[][] = []
+        let progress = 0
+
+        for (let index = 0; index < slots.length; index++) {
+            if (signal.aborted) throw new Error('canceled')
+
+            const search = await promises[index]
+
+            if (signal.aborted) throw new Error('canceled')
+            if (failure) throw failure
+
+            if (index === 0) {
+                const entry = startMoveFromSearch(
+                    slots[0].fen,
+                    slots[0].color ?? 'w',
+                    search ?? { bestMove: [], staticEval: ["cp", "0"] }
+                )
+
+                moves.push(entry)
+                onMove?.(entry, 0, totalMoves + 1)
+
+                previousStaticEvals = entry.previousStaticEvals ?? [search?.staticEval ?? []]
                 previousSacrifice = false
-                previousBestMoveSan = bestMoveSan
+                previousBestMoveSan = entry.bestMoveSan
+                continue
             }
 
-            const {
-                fen,
-                movement,
-                bestMove,
-                moveRating,
-                comment,
-                color,
-                capture,
-                castle,
-                san,
-                bestMoveSan,
-                sacrifice,
-                previousStaticEvals: newPreviousStaticEvals,
-                whiteEval,
-                mateInWhite,
-            } = await parseMove(stockfish, depth, move, chess, previousStaticEvals, previousBestMoveSan, previousSacrifice, openings, handleAbort, signal)
+            const entry = finalizeMove(
+                history[index - 1],
+                search,
+                previousStaticEvals,
+                previousBestMoveSan,
+                previousSacrifice,
+                openings,
+            )
 
-            if (signal.aborted) {
-                handleAbort()
-                return
-            }
+            moves.push(entry)
+            onMove?.(entry, moves.length - 1, totalMoves + 1)
 
-            moves.push({
-                fen,
-                movement,
-                bestMove,
-                moveRating,
-                comment,
-                color,
-                capture,
-                castle,
-                san,
-                bestMoveSan,
-                sacrifice,
-                previousStaticEvals: newPreviousStaticEvals,
-                whiteEval,
-                mateInWhite,
-            })
+            previousStaticEvals = entry.previousStaticEvals ?? previousStaticEvals
+            previousBestMoveSan = entry.bestMoveSan
+            previousSacrifice = entry.sacrifice ?? previousSacrifice
 
-            onMove?.(moves[moves.length - 1], moves.length - 1, totalMoves + 1)
-
-            if (!newPreviousStaticEvals || sacrifice === undefined) continue
-
-            previousStaticEvals = newPreviousStaticEvals
-
-            previousBestMoveSan = bestMoveSan
-
-            moveNumber++
-            previousSacrifice = sacrifice
-    
             progress++
             setProgress((progress / totalMoves) * 100)
         }
 
-        if (signal.aborted) {
-            handleAbort()
-            return
-        }
+        await Promise.allSettled(runners)
 
-        settled = true
-        signal.removeEventListener('abort', handleAbort)
-        resolve({ metadata, moves })
-    })
+        if (failure) throw failure
+        if (signal.aborted) throw new Error('canceled')
+
+        if (persistEntries.size) void cacheSetMany(Array.from(persistEntries.values())).catch(() => { })
+
+        return { metadata, moves }
+    } catch (error) {
+        if (signal.aborted) setProgress(0)
+        throw error instanceof Error ? error : new Error('canceled')
+    } finally {
+        signal.removeEventListener('abort', onAbort)
+        if (signal.aborted) stopAll()
+    }
+}
+
+export function parsePGN(stockfish: Worker, rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
+    return parsePGNWithPool([stockfish], rawPgn, depth, openings, setProgress, signal, onMove)
 }
