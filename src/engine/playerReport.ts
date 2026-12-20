@@ -548,7 +548,7 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
-export const REPORT_ANALYSIS_VERSION = 5
+export const REPORT_ANALYSIS_VERSION = 6
 
 function reportGameCacheKey(url: string, depth: number) {
     return `report-game:v${REPORT_ANALYSIS_VERSION}:${depth}:${url}`

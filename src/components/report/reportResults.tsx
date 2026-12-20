@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useMemo, useState } from "react"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
-import type { ReportGame, ReportSummary } from "@/engine/playerReport"
+import type { ReportGame, ReportRange, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
 import { formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import RatingSVG from "../svg/rating"
@@ -12,6 +12,8 @@ import MovePie from "./movePie"
 import SkillMeter from "./skillMeter"
 import SkillTrend from "./skillTrend"
 import FideEloChart from "./fideEloChart"
+import CompareSection from "./compareSection"
+import type { CompareSliceWindow } from "./compareSection"
 import ReportMetrics from "./reportMetrics"
 import { capitalize, formatReportDate, formatReportWindow } from "./format"
 
@@ -90,8 +92,10 @@ function StatCard(props: { label: string, value: React.ReactNode, detail: string
 export default function ReportResults(props: {
     summary: ReportSummary,
     username: string,
+    range: ReportRange,
     rangeLabel: string,
     sliceLabel: string | null,
+    sliceWindow: CompareSliceWindow | null,
     depth: number,
     skipped: number,
     skippedDetails?: { url: string, opponent: string, reason: string }[],
@@ -99,7 +103,7 @@ export default function ReportResults(props: {
     onShowRange: () => void,
     onRetrySkipped: () => void,
 }) {
-    const { summary, username, rangeLabel, sliceLabel, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
+    const { summary, username, range, rangeLabel, sliceLabel, sliceWindow, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
     const { bestGame, worstGame, record } = summary
     const [colorFilter, setColorFilter] = useState<ColorFilter>("all")
     const [timeFilter, setTimeFilter] = useState("all")
@@ -220,6 +224,7 @@ export default function ReportResults(props: {
                     ["phases", "Phases"],
                     ["time-classes", "Time classes"],
                     ["charts", "Charts"],
+                    ["compare", "Compare"],
                     ["move-types", "Move types"],
                     ["metrics", "Stats"],
                     ["best-game", "Best and worst"],
@@ -364,6 +369,17 @@ export default function ReportResults(props: {
                 <SkillTrend skill={summary.skill} />
                 <FideEloChart games={summary.games} accountGames={accountGames} />
             </div>
+
+            <CompareSection
+                summary={summary}
+                username={username}
+                accountGames={accountGames}
+                range={range}
+                rangeLabel={rangeLabel}
+                depth={depth}
+                sliceLabel={sliceLabel}
+                sliceWindow={sliceWindow}
+            />
 
             <div id="move-types" className="grid grid-cols-1 vertical:grid-cols-2 gap-3 scroll-mt-4">
                 <MovePie counts={summary.moveCounts} games={summary.games.length} />

@@ -328,6 +328,18 @@ export function reportBookNodeBudgetForDepth(depth: number) {
     return Math.max(100, Math.round(reportNodeBudgetForDepth(depth) / 4 / 50) * 50)
 }
 
+// A report search is very small, so a claimed brilliant is checked again with
+// a larger budget before it is kept. This keeps shallow sacrifice blunders
+// out of the brilliant count without slowing down normal moves.
+const REPORT_VERIFY_NODES_AT_DEPTH_8 = 5000
+
+export function reportVerifyNodeBudgetForDepth(depth: number) {
+    const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
+    const budget = REPORT_VERIFY_NODES_AT_DEPTH_8 * Math.pow(2, (safeDepth - 8) / 3)
+
+    return Math.max(3000, Math.round(budget / 500) * 500)
+}
+
 async function setHashValue(stockfish: Worker, hash: number) {
     let lastHash = hash
 
@@ -519,6 +531,51 @@ function materialBalance(fen: string, color: Color) {
     }
 }
 
+// A brilliant sacrifice must be close to the engine's best move and keep the
+// position at least equal. It also must not come from a position that is
+// already winning. These limits are tighter than the old "good move and not
+// worse than -1" test, which inflated brilliant counts in reports.
+const BRILLIANT_MAX_LOSS = 0.2
+const BRILLIANT_MIN_EVAL = -0.25
+const BRILLIANT_MAX_EVAL_BEFORE = 5
+const BRILLIANT_MAX_MATERIAL_BEFORE = 5
+
+function isBrilliantRating(rating: moveRating) {
+    return rating === 'genius' || rating === 'tacticalBrilliant' || rating === 'terminalBrilliant'
+}
+
+// Score from the mover's point of view for brilliant checks. Mate scores keep
+// their distance, so a move that makes a forced mate slower does not look like
+// a gain. Closer mates score higher (for example, mate in 2 is 98).
+function brilliantScoreForMover(score: string[], sideToMove: Color, mover: Color) {
+    if (!score || score[1] === undefined) {
+        if (score?.[0] === 'mate') return sideToMove === mover ? 100 : -100
+        return 0
+    }
+
+    if (score[0] === 'mate') {
+        const mateIn = Number(score[1])
+        if (!Number.isFinite(mateIn)) return 0
+
+        const mateForMover = sideToMove === mover ? mateIn > 0 : mateIn < 0
+        const distance = Math.min(Math.abs(mateIn), 99)
+        return mateForMover ? 100 - distance : -(100 - distance)
+    }
+
+    const pawns = Number(score[1]) / 100
+    if (!Number.isFinite(pawns)) return 0
+
+    return sideToMove === mover ? pawns : -pawns
+}
+
+function givesCheck(fen: string) {
+    try {
+        return new Chess(fen).isCheck()
+    } catch {
+        return false
+    }
+}
+
 function getMoveRating(staticEval: string[], previousStaticEvals: string[][], isBest: boolean, fen: string, color: Color, sacrifice: boolean | null, previousSacrice: boolean, openings: openings, chessMove: Move, lite = false): { comment: string, moveRating: moveRating } {
     if (previousStaticEvals[0] === undefined) previousStaticEvals[0] = []
     if (previousStaticEvals[1] === undefined) previousStaticEvals[1] = []
@@ -648,8 +705,15 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], is
     const opponentLoss = epBefore - epBeforeOpponentMove
     const swing = epAfter - epBeforeOpponentMove
 
-    // terminal brilliant - sacrifice starting or keeping a forced mate
-    if (winning && staticEval[0] === 'mate' && isSacrificeMove()) {
+    const nearBest = isBest || standardRating === 'good'
+    const brilliantAfter = brilliantScoreForMover(staticEval, sideAfter, color)
+    const brilliantBefore = brilliantScoreForMover(previousStaticEvals[0], color, color)
+    const brilliantLoss = brilliantBefore - brilliantAfter
+    const brilliantNearBest = isBest || brilliantLoss <= BRILLIANT_MAX_LOSS
+
+    // terminal brilliant - a sound sacrifice that starts a forced mate or
+    // shortens one. A sacrifice that makes the mate slower is not brilliant.
+    if (winning && staticEval[0] === 'mate' && isSacrificeMove() && brilliantNearBest) {
         const startsMate = previousStaticEvals[0][0] !== 'mate'
         const keepsMate = previousStaticEvals[0][0] === 'mate' && keepMating(staticEvalAmount, getPreviousStaticEvalAmount(0), color)
 
@@ -657,24 +721,34 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], is
     }
 
     // brilliant - a sound piece sacrifice that is the best or nearly the best
-    // move. Chess.com does not require future tactics: the sacrificer must not
-    // be worse after the move, and must not already be completely winning.
-    const nearBest = isBest || standardRating === 'good'
+    // move, keeps the position at least equal, and comes from a position that
+    // is not already winning. It needs a concrete follow-up (a check or a
+    // tactic), so a quiet move that only hangs a piece is not brilliant.
+    const notMate = staticEval[0] !== 'mate' && previousStaticEvals[0][0] !== 'mate'
     const soundSacrifice =
-        nearBest
-        && moverAfter >= -1
+        notMate
+        && brilliantNearBest
+        && brilliantAfter >= BRILLIANT_MIN_EVAL
+        && brilliantBefore < BRILLIANT_MAX_EVAL_BEFORE
+        && materialBalance(chessMove.before, color) < BRILLIANT_MAX_MATERIAL_BEFORE
         && isSacrificeMove()
-        && materialBalance(chessMove.before, color) < 5
 
     if (soundSacrifice) {
         const motifs = getTacticalMotifs(chessMove)
+        const hasFollowUp = motifs.forks.length > 0
+            || motifs.discovered.length > 0
+            || motifs.pins.length > 0
+            || motifs.skewers.length > 0
+            || givesCheck(chessMove.after)
 
-        if (motifs.forks.length >= 2) return { moveRating: 'tacticalBrilliant', comment: COMMENTS.tacticalBrilliant[commentNumber] }
+        if (hasFollowUp) {
+            if (motifs.forks.length >= 2) return { moveRating: 'tacticalBrilliant', comment: COMMENTS.tacticalBrilliant[commentNumber] }
 
-        const extra = describeExtra(motifs)
-        if (extra) return { moveRating: 'genius', comment: `You found a sound sacrifice. ${extra}` }
+            const extra = describeExtra(motifs)
+            if (extra) return { moveRating: 'genius', comment: `You found a sound sacrifice. ${extra}` }
 
-        return { moveRating: 'genius', comment: COMMENTS.genius[commentNumber] }
+            return { moveRating: 'genius', comment: COMMENTS.genius[commentNumber] }
+        }
     }
 
     // great - the move punished the opponent's mistake and changed the course
@@ -833,13 +907,22 @@ async function analyze(program: Worker, fen: string, depth: number, signal: Abor
 }
 
 export function isSacrifice(move: Move) {
-    const looseAfter = getEnPrisePieces(new Chess(move.after), move.color)
+    const after = new Chess(move.after)
+    const looseAfter = getEnPrisePieces(after, move.color)
     if (!looseAfter.length) return false
 
     const looseBefore = getEnPrisePieces(new Chess(move.before), move.color)
     const capturedValue = move.captured ? PIECE_VALUES[move.captured] : 0
+    // A pinned attacker does not really threaten the piece. Only count a loose
+    // piece when the opponent has a legal capture on it.
+    const capturable = new Set(
+        after.moves({ verbose: true })
+            .filter(capture => Boolean(capture.captured))
+            .map(capture => capture.to)
+    )
 
     for (const piece of looseAfter) {
+        if (!capturable.has(piece.square)) continue
         const wasAlreadyLoose = looseBefore.some(before => before.square === piece.square && before.value >= piece.value)
         if (!wasAlreadyLoose && piece.value > capturedValue) return true
     }
@@ -905,6 +988,16 @@ export function getCastle(san: string) {
     return san === 'O-O' ? 'k' : san === 'O-O-O' ? 'q' : undefined
 }
 
+function isBestBySquares(move: Move, best: square[] | undefined) {
+    if (!best || best.length < 2) return false
+
+    const from = formatSquare(move.from)
+    const to = formatSquare(move.to)
+
+    return best[0].row === from.row && best[0].col === from.col
+        && best[1].row === to.row && best[1].col === to.col
+}
+
 // Turn a searched position into the move entry the review uses. This runs in
 // game order after the engine searches, so ratings still compare each move
 // with the positions before it. Lite mode skips comments and arrow helpers
@@ -951,12 +1044,7 @@ function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEva
     if (lite) {
         // Compare coordinates with the best move of the position before this
         // move instead of converting it to SAN with a new board.
-        if (litePreviousBestMove && litePreviousBestMove.length >= 2) {
-            const from = formatSquare(move.from)
-            const to = formatSquare(move.to)
-            isBest = litePreviousBestMove[0].row === from.row && litePreviousBestMove[0].col === from.col
-                && litePreviousBestMove[1].row === to.row && litePreviousBestMove[1].col === to.col
-        }
+        isBest = isBestBySquares(move, litePreviousBestMove)
     } else {
         isBest = Boolean(previousBestMoveSan && move.san && previousBestMoveSan === move.san)
     }
@@ -1491,6 +1579,13 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         let previousSacrifice = false
         let previousStaticEvals: string[][] = []
         let progress = 0
+        const brilliantCandidates: {
+            index: number,
+            move: Move,
+            isBest: boolean,
+            previousStaticEvals: string[][],
+            previousSacrifice: boolean,
+        }[] = []
 
         for (let index = 0; index < slots.length; index++) {
             if (signal.aborted) throw new Error('canceled')
@@ -1518,8 +1613,9 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                 continue
             }
 
+            const rawMove = history[index - 1]
             const entry = finalizeMove(
-                history[index - 1],
+                rawMove,
                 search,
                 previousStaticEvals,
                 previousBestMoveSan,
@@ -1532,6 +1628,16 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
 
             moves.push(entry)
             onMove?.(entry, moves.length - 1, totalMoves + 1)
+
+            if (lite && entry.moveRating && isBrilliantRating(entry.moveRating)) {
+                brilliantCandidates.push({
+                    index: moves.length - 1,
+                    move: rawMove,
+                    isBest: isBestBySquares(rawMove, previousBestMove),
+                    previousStaticEvals: previousStaticEvals.slice(0, 4),
+                    previousSacrifice,
+                })
+            }
 
             previousStaticEvals = entry.previousStaticEvals ?? previousStaticEvals
             previousBestMoveSan = entry.bestMoveSan
@@ -1546,6 +1652,55 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
 
         if (failure) throw failure
         if (signal.aborted) throw new Error('canceled')
+
+        // Report scans use a very small node budget. Check every claimed
+        // brilliant again with a larger search before it enters the report.
+        if (lite && brilliantCandidates.length) {
+            const verifyNodes = reportVerifyNodeBudgetForDepth(depth)
+
+            if (verifyNodes > fullNodes) {
+                let verifyWorker = 0
+
+                async function verifySearch(fen: string): Promise<CachedSearch> {
+                    if (signal.aborted) throw new Error('canceled')
+
+                    const key = positionCacheKey(fen, verifyNodes)
+                    const cached = await cacheGet<CachedSearch>(key)
+                    if (signal.aborted) throw new Error('canceled')
+                    if (isCachedSearch(cached)) return cached
+
+                    const worker = workers[verifyWorker++ % workers.length]
+                    worker.postMessage(`position fen ${fen}`)
+                    const outcome = await getBestMove(worker, verifyNodes, signal)
+                    const result: CachedSearch = { bestMove: outcome.bestMove, staticEval: outcome.staticEval, bestMoveCoronation: outcome.coronation }
+                    if (result.staticEval.length) void cacheSet(key, result)
+                    return result
+                }
+
+                for (const candidate of brilliantCandidates) {
+                    if (signal.aborted) throw new Error('canceled')
+
+                    const before = await verifySearch(candidate.move.before)
+                    const after = await verifySearch(candidate.move.after)
+                    const beforeEval = before.staticEval.length ? before.staticEval : ["cp", "0"]
+                    const afterEval = after.staticEval.length ? after.staticEval : ["cp", "0"]
+                    const checked = getMoveRating(
+                        afterEval,
+                        [beforeEval, ...candidate.previousStaticEvals.slice(1)],
+                        isBestBySquares(candidate.move, before.bestMove),
+                        candidate.move.after,
+                        candidate.move.color,
+                        true,
+                        candidate.previousSacrifice,
+                        openings,
+                        candidate.move,
+                        lite,
+                    )
+                    const verifiedMove = moves[candidate.index]
+                    if (verifiedMove) verifiedMove.moveRating = checked.moveRating
+                }
+            }
+        }
 
         if (persistEntries.size) void cacheSetMany(Array.from(persistEntries.values())).catch(() => { })
 

@@ -2,13 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
-    analyzeReportGameCached,
-    createReportEngine,
-    fetchReportGames,
     fetchReportMonthDayCounts,
-    fetchReportOpenings,
-    fetchReportPriorRatedGames,
-    getCachedReportGame,
     reportDayFromKey,
     REPORT_RANGES,
     ReportError,
@@ -17,8 +11,8 @@ import {
 import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
 import DepthPicker from "@/components/depth/depthPicker"
 import type { ReportArchive, ReportGame, ReportRange } from "@/engine/playerReport"
-import { createReviewPool, getEngineSettings, prepareStockfish, reportBookNodeBudgetForDepth, reportNodeBudgetForDepth } from "@/engine/stockfish"
-import type { ReviewWorkerPool } from "@/engine/stockfish"
+import { scanReportGames } from "./reportScan"
+import type { ScanCurrentGame } from "./reportScan"
 import ReportCalendar from "./reportCalendar"
 import ReportResults from "./reportResults"
 import { formatReportDate, formatReportDay, formatReportDayKey } from "./format"
@@ -26,7 +20,6 @@ import { formatReportDate, formatReportDay, formatReportDayKey } from "./format"
 type ReportStatus = "idle" | "fetching" | "starting" | "analyzing" | "done" | "empty"
 
 const DEFAULT_RANGE: ReportRange = "week"
-const ENGINE_TIMEOUT = 30000
 const LAST_SCAN_KEY = "reportLastScan"
 
 interface SavedScan {
@@ -48,13 +41,6 @@ function loadSavedScan(): SavedScan | null {
     } catch {
         return null
     }
-}
-
-interface CurrentGame {
-    index: number,
-    total: number,
-    opponent: string,
-    endTime: number,
 }
 
 interface RangeScan {
@@ -81,20 +67,6 @@ function formatWeekLabel(start: number, end: number) {
         : `Week of ${formatReportDate(start)} – ${formatReportDate(endTime)}`
 }
 
-function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
-    return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new ReportError("The analysis engine took too long to start. Reload the page and try again.")), milliseconds)
-
-        promise.then(value => {
-            clearTimeout(timer)
-            resolve(value)
-        }, error => {
-            clearTimeout(timer)
-            reject(error)
-        })
-    })
-}
-
 export default function PlayerReport() {
     const [username, setUsername] = useState("")
     const [range, setRange] = useState<ReportRange>(DEFAULT_RANGE)
@@ -105,7 +77,7 @@ export default function PlayerReport() {
     const [status, setStatus] = useState<ReportStatus>("idle")
     const [message, setMessage] = useState("")
     const [progress, setProgress] = useState(0)
-    const [currentGame, setCurrentGame] = useState<CurrentGame | null>(null)
+    const [currentGame, setCurrentGame] = useState<ScanCurrentGame | null>(null)
     const [games, setGames] = useState<ReportGame[]>([])
     const [skipped, setSkipped] = useState(0)
     const [skippedDetails, setSkippedDetails] = useState<{ url: string, opponent: string, reason: string }[]>([])
@@ -259,56 +231,33 @@ export default function PlayerReport() {
         const controller = new AbortController()
         abortRef.current = controller
 
-        let worker: Worker | null = null
-        let pool: ReviewWorkerPool | null = null
-        let openings: Awaited<ReturnType<typeof fetchReportOpenings>> | null = null
-        let skippedGames = 0
-        let cachedHits = 0
-        const skippedList: { url: string, opponent: string, reason: string }[] = []
-
-        async function ensureEngine() {
-            if (worker) return
-
-            setStatus("starting")
-            setMessage("Loading the analysis engine…")
-
-            worker = createReportEngine()
-            workerRef.current = worker
-
-            const settings = getEngineSettings()
-            const cores = navigator.hardwareConcurrency ?? 1
-            // Report scans may use a few more threads than a live review.
-            const threads = Math.max(1, Math.min(cores, settings.isMobile ? 3 : 4))
-            await withTimeout(prepareStockfish(worker, threads, settings.hash), ENGINE_TIMEOUT)
-
-            if (controller.signal.aborted) throw new ReportError("Report cancelled.")
-
-            // Searches inside each game run across the same worker pool as the
-            // single-game review, so a scan uses every available core.
-            pool = await createReviewPool(worker, settings, controller.signal, settings.isMobile ? 3 : 4)
-
-            if (controller.signal.aborted) {
-                pool.close()
-                throw new ReportError("Report cancelled.")
-            }
-
-            openings = await fetchReportOpenings(controller.signal)
-            setStatus("analyzing")
-            setMessage("Analyzing games…")
-        }
-
         try {
-            const fetched = await fetchReportGames(
+            const result = await scanReportGames(
                 player,
                 reportRange,
+                scanDepth,
+                slice ? { start: slice.start, end: slice.end, label: slice.label } : null,
                 controller.signal,
-                setMessage,
-                slice ? { start: slice.start, end: slice.end } : undefined
+                {
+                    onStage: stage => {
+                        setStatus(stage)
+                        if (stage === "fetching") setMessage("Fetching game archives…")
+                        else if (stage === "starting") setMessage("Loading the analysis engine…")
+                        else setMessage("Analyzing games…")
+                    },
+                    onMessage: setMessage,
+                    onProgress: setProgress,
+                    onCurrentGame: setCurrentGame,
+                    onCachedCount: setSavedCount,
+                    onWorker: worker => {
+                        workerRef.current = worker
+                    },
+                }
             )
 
-            if (!slice) setCalendarArchives(fetched.archives)
+            if (!slice) setCalendarArchives(result.archives)
 
-            if (!fetched.games.length) {
+            if (!result.games.length) {
                 localStorage.removeItem(LAST_SCAN_KEY)
                 setLastScan(null)
                 setStatus("empty")
@@ -316,114 +265,19 @@ export default function PlayerReport() {
                 return
             }
 
-            // Account game count lets the FIDE chart keep the same K-factor
-            // across different report ranges.
-            const prior = await fetchReportPriorRatedGames(player, controller.signal)
-            if (controller.signal.aborted) throw new ReportError("Report cancelled.")
-            setPriorRatedGames(prior)
-
-            const total = fetched.games.length
-            const analyzed: ReportGame[] = []
-            // Batch scans use a light node budget and skip review-only work so
-            // a report can cover many games quickly.
-            const scanOptions = {
-                fullNodes: reportNodeBudgetForDepth(scanDepth),
-                bookNodes: reportBookNodeBudgetForDepth(scanDepth),
-                lite: true,
-                reuseEngine: true,
-            }
-            let lastPercent = -1
-            const reportProgress = (value: number) => {
-                const percent = Math.min(99, Math.round(value))
-                if (percent === lastPercent) return
-                lastPercent = percent
-                setProgress(percent)
-            }
-
-            setStatus("analyzing")
-            setMessage("Analyzing games…")
-
-            for (let i = 0; i < fetched.games.length; i++) {
-                if (controller.signal.aborted) throw new ReportError("Report cancelled.")
-
-                const game = fetched.games[i]
-
-                setCurrentGame({
-                    index: i + 1,
-                    total,
-                    opponent: game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username,
-                    endTime: game.end_time * 1000,
-                })
-
-                try {
-                    const cached = await getCachedReportGame(game.url, scanDepth)
-                    if (controller.signal.aborted) throw new ReportError("Report cancelled.")
-
-                    if (cached) {
-                        analyzed.push(cached)
-                        cachedHits++
-                        setSavedCount(cachedHits)
-                        reportProgress(((i + 1) / total) * 100)
-                        continue
-                    }
-
-                    await ensureEngine()
-
-                    const engine = worker as Worker | null
-                    const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
-                    const activePool = pool as ReviewWorkerPool | null
-                    if (!engine || !book || !activePool) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
-
-                    const result = await analyzeReportGameCached(
-                        activePool.workers,
-                        game,
-                        player,
-                        scanDepth,
-                        book,
-                        controller.signal,
-                        gameProgress => {
-                            reportProgress(((i + Math.min(gameProgress, 100) / 100) / total) * 100)
-                        },
-                        scanOptions
-                    )
-
-                    analyzed.push(result.game)
-                    if (result.cached) {
-                        cachedHits++
-                        setSavedCount(cachedHits)
-                    }
-                } catch (gameError) {
-                    if (controller.signal.aborted) throw gameError
-                    skippedGames++
-                    skippedList.push({
-                        url: game.url,
-                        opponent: game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username,
-                        reason: gameError instanceof Error ? gameError.message : "The game could not be read.",
-                    })
-                }
-            }
-
-            setSkipped(skippedGames)
-            setSkippedDetails(skippedList)
-
-            if (!analyzed.length) {
-                if (skippedList.length > 0) {
-                    throw new ReportError(`None of the games in this range could be analyzed. First skipped game: ${skippedList[0].reason}`)
-                }
-                throw new ReportError(slice
-                    ? `None of the games in ${slice.label} could be analyzed. Try another day or week.`
-                    : "None of the games in this range could be analyzed. Try a different range or player.")
-            }
+            setSkipped(result.skipped)
+            setSkippedDetails(result.skippedDetails)
+            setPriorRatedGames(result.priorRatedGames)
 
             if (!slice) {
-                rangeScanRef.current = { games: analyzed, skipped: skippedGames }
+                rangeScanRef.current = { games: result.games, skipped: result.skipped }
             }
 
             localStorage.removeItem(LAST_SCAN_KEY)
             setLastScan(null)
             setProgress(100)
             setMessage("")
-            setGames(analyzed)
+            setGames(result.games)
             setStatus("done")
         } catch (reportError) {
             if (controller.signal.aborted) {
@@ -438,24 +292,6 @@ export default function PlayerReport() {
             setCurrentGame(null)
             abortRef.current = null
             workerRef.current = null
-
-            const activePool = pool as ReviewWorkerPool | null
-            if (activePool) {
-                try {
-                    activePool.close()
-                } catch {
-                    // The pool may already be gone.
-                }
-            }
-
-            const activeWorker = worker as Worker | null
-            if (activeWorker) {
-                try {
-                    activeWorker.postMessage("quit")
-                } catch { }
-
-                activeWorker.terminate()
-            }
         }
     }
 
@@ -687,8 +523,10 @@ export default function PlayerReport() {
                 <ReportResults
                     summary={summary}
                     username={resultUsername}
+                    range={resultRange}
                     rangeLabel={rangeLabel}
                     sliceLabel={activeSlice?.label ?? null}
+                    sliceWindow={activeSlice ? { start: activeSlice.start, end: activeSlice.end, label: activeSlice.label } : null}
                     depth={resultDepth}
                     skipped={skipped}
                     skippedDetails={skippedDetails}

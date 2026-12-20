@@ -28,7 +28,7 @@ function resultDotClass(result: "win" | "loss" | "draw") {
     return "fill-foregroundGrey"
 }
 
-function getScale(values: number[]) {
+export function getEloScale(values: number[]) {
     const rawLow = Math.min(...values)
     const rawHigh = Math.max(...values)
     const padding = Math.max((rawHigh - rawLow) * 0.25, 30)
@@ -87,7 +87,7 @@ export default function FideEloChart(props: { games: ReportGame[], accountGames?
         : []
 
     const hasHistory = points.length >= 2
-    const scale = hasHistory ? getScale(points.map(point => point.rating)) : { low: 0, high: 1, ticks: [] }
+    const scale = hasHistory ? getEloScale(points.map(point => point.rating)) : { low: 0, high: 1, ticks: [] }
     const innerWidth = Math.max(1, width - PADDING_LEFT - PADDING_RIGHT)
     const innerHeight = HEIGHT - PADDING_TOP - PADDING_BOTTOM
 

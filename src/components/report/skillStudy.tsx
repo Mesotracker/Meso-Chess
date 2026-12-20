@@ -28,7 +28,7 @@ export default function SkillStudy(props: { currentBandId?: string }) {
                 <li><span className="font-bold text-foreground">Mean accuracy</span> is the average accuracy over rated moves in the last {SKILL_WINDOW_DAYS} days, written as a fraction from 0 to 1 (80% = 0.8).</li>
                 <li><span className="font-bold text-foreground">Great moves</span> and <span className="font-bold text-foreground">brilliants</span> are totals for the player in the last {SKILL_BONUS_WINDOW_DAYS} days. They are inside the log10 term, multiplied with the squared (Elo × wins × mean accuracy) term, so they raise the index without being squared.</li>
                 <li>Each day is recalculated: Elo, wins and accuracy come from the last {SKILL_WINDOW_DAYS} days, and great moves and brilliants come from the last {SKILL_BONUS_WINDOW_DAYS} days of rated games. Old games drop out, so the index does not compound.</li>
-                <li>A window with no wins, no great moves or no brilliant moves gives an index of 0, because the formula multiplies by all of them. The trend graph leaves out days with a score of 0 and joins the scored days with a smooth curve.</li>
+                <li>A window with no wins, no great moves or no brilliant moves gives an index of 0, because the formula multiplies by all of them. The trend graph has one point for every calendar day. Days without a scored game hold the last scored value, so breaks do not drop the graph to 0, and a smooth curve joins the daily points.</li>
             </ul>
 
             <div className="grid grid-cols-1 gap-2">
