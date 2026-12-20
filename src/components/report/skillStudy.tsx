@@ -25,7 +25,7 @@ export default function SkillStudy(props: { currentBandId?: string }) {
                 <li><span className="font-bold text-foreground">Elo</span> is the median estimated game rating in the window.</li>
                 <li><span className="font-bold text-foreground">Wins</span> counts the games won in the window. Losses add no win and no penalty; they only enter the Elo median and accuracy average.</li>
                 <li><span className="font-bold text-foreground">Mean accuracy</span> is the average accuracy over rated moves in the window, written as a fraction from 0 to 1 (80% = 0.8).</li>
-                <li><span className="font-bold text-foreground">Great moves</span> and <span className="font-bold text-foreground">brilliants</span> are totals for the player in the window.</li>
+                <li><span className="font-bold text-foreground">Great moves</span> and <span className="font-bold text-foreground">brilliants</span> are totals for the player in the window. They are inside the log10 term, multiplied with the squared (Elo × wins × mean accuracy) term, so they raise the index without being squared.</li>
                 <li>Each day is recalculated from the last {SKILL_WINDOW_DAYS} days of rated games. Old games drop out of the window, so the index does not compound.</li>
                 <li>A window with no wins, no great moves or no brilliant moves gives an index of 0, because the formula multiplies by all of them.</li>
             </ul>
@@ -51,7 +51,7 @@ export default function SkillStudy(props: { currentBandId?: string }) {
             </div>
 
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                The bands give every level its own colour and an equal arc on the meter. The pointer moves inside the current band by how far the index sits between the band bounds. A strong active month with many great moves and a few brilliants lands around Advanced to CM; very large totals with many brilliants reach GM and above.
+                The bands give every level its own colour and an equal arc on the meter. The pointer moves inside the current band by how far the index sits between the band bounds. The formula outputs a value from 0 to about 80: a casual month lands around Beginner to Intermediate, a solid club month reaches Advanced, and strong players with many great moves and brilliants reach CM, IM, GM and Super GM.
             </p>
         </div>
     )

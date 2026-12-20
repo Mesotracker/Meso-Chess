@@ -1,5 +1,6 @@
 // Skill index for the player report.
-// Formula: ((log10((elo * wins * meanAccuracy)^2) * greatMoves * brilliants) - 4) * 5.
+// Formula: (log10((elo * wins * meanAccuracy)^2 * greatMoves * brilliants) - 4) * 5.
+// Great moves and brilliants are inside log10 but outside the square.
 // meanAccuracy is a fraction from 0 to 1 (80% = 0.8). Losses add no wins and
 // no penalty to the formula; they only enter the Elo median and accuracy.
 // The index is recalculated for every day from rated games in the last
@@ -15,23 +16,24 @@ export interface SkillLevelBand {
     description: string,
 }
 
-// Band boundaries are calibrated for report windows: an active month of club
-// play with many great moves and a few brilliants lands around Advanced/CM.
+// The formula outputs roughly 0-80. Band boundaries are calibrated for report
+// windows: a solid club month lands around Advanced, and strong players with
+// many great moves and brilliants reach CM, IM, GM and Super GM.
 export const SKILL_LEVEL_BANDS: SkillLevelBand[] = [
-    { id: "novice", label: "Novice", shortLabel: "Novice", min: 0, max: 250, color: "#9aa0a6", description: "Knows the rules, but misses simple threats and leaves pieces undefended." },
-    { id: "beginner", label: "Beginner", shortLabel: "Beginner", min: 250, max: 1000, color: "#5aa9e6", description: "Finds simple tactics and mates. Play still breaks down under pressure." },
-    { id: "intermediate", label: "Intermediate", shortLabel: "Intermediate", min: 1000, max: 3000, color: "#5cc98b", description: "Solid tactics and short plans with fewer one-move errors." },
-    { id: "advanced", label: "Advanced", shortLabel: "Advanced", min: 3000, max: 8000, color: "#a3d64f", description: "Strong tactics, good endings and steady accuracy across games." },
-    { id: "cm", label: "Candidate Master (CM)", shortLabel: "CM", min: 8000, max: 20000, color: "#f2c94c", description: "Tournament strength with accurate play and regular great moves or brilliants." },
-    { id: "im", label: "International Master (IM)", shortLabel: "IM", min: 20000, max: 50000, color: "#f2994a", description: "Very strong play with deep calculation and sharp, rare brilliants." },
-    { id: "gm", label: "Grandmaster (GM)", shortLabel: "GM", min: 50000, max: 120000, color: "#ef5a5a", description: "Elite level: high Elo, high accuracy and many great and brilliant moves." },
-    { id: "super-gm", label: "Super Grandmaster", shortLabel: "Super GM", min: 120000, max: 300000, color: "#c084fc", description: "World-class, near-perfect play with outstanding brilliance." },
+    { id: "novice", label: "Novice", shortLabel: "Novice", min: 0, max: 10, color: "#9aa0a6", description: "Knows the rules, but misses simple threats and leaves pieces undefended." },
+    { id: "beginner", label: "Beginner", shortLabel: "Beginner", min: 10, max: 20, color: "#5aa9e6", description: "Finds simple tactics and mates. Play still breaks down under pressure." },
+    { id: "intermediate", label: "Intermediate", shortLabel: "Intermediate", min: 20, max: 30, color: "#5cc98b", description: "Solid tactics and short plans with fewer one-move errors." },
+    { id: "advanced", label: "Advanced", shortLabel: "Advanced", min: 30, max: 40, color: "#a3d64f", description: "Strong tactics, good endings and steady accuracy across games." },
+    { id: "cm", label: "Candidate Master (CM)", shortLabel: "CM", min: 40, max: 50, color: "#f2c94c", description: "Tournament strength with accurate play and regular great moves or brilliants." },
+    { id: "im", label: "International Master (IM)", shortLabel: "IM", min: 50, max: 60, color: "#f2994a", description: "Very strong play with deep calculation and sharp, rare brilliants." },
+    { id: "gm", label: "Grandmaster (GM)", shortLabel: "GM", min: 60, max: 70, color: "#ef5a5a", description: "Elite level: high Elo, high accuracy and many great and brilliant moves." },
+    { id: "super-gm", label: "Super Grandmaster", shortLabel: "Super GM", min: 70, max: 80, color: "#c084fc", description: "World-class, near-perfect play with outstanding brilliance." },
 ]
 
 export const SKILL_DAILY_MIN_DAYS = 5
 export const SKILL_WINDOW_DAYS = 30
 
-export const SKILL_INDEX_FORMULA = "log10((Elo × wins × mean accuracy)²) × great moves × brilliants"
+export const SKILL_INDEX_FORMULA = "log10((Elo × wins × mean accuracy)² × great moves × brilliants)"
 export const SKILL_INDEX_FORMULA_TEXT = `(${SKILL_INDEX_FORMULA} − 4) × 5`
 
 export interface SkillInputs {
@@ -91,9 +93,11 @@ export function computeSkillIndex(inputs: SkillInputs) {
     const product = elo * wins * meanAccuracy
     if (!Number.isFinite(product) || product <= 0) return 0
 
-    // 2 * log10(product) is log10(product^2) without the overflow risk of squaring.
-    const logTerm = 2 * Math.log10(product)
-    const raw = (logTerm * greatMoves * brilliants - 4) * 5
+    // log10((product)^2 * greatMoves * brilliants), split into logs so the
+    // product cannot overflow. Great moves and brilliants sit inside log10
+    // but outside the square.
+    const logTerm = 2 * Math.log10(product) + Math.log10(greatMoves) + Math.log10(brilliants)
+    const raw = (logTerm - 4) * 5
     if (!Number.isFinite(raw)) return 0
 
     return Math.max(0, raw)
