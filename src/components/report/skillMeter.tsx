@@ -2,6 +2,7 @@ import {
     formatSkillIndex,
     getSkillBandRangeLabel,
     getSkillMeterReading,
+    SKILL_BONUS_WINDOW_DAYS,
     SKILL_LEVEL_BANDS,
     SKILL_WINDOW_DAYS,
 } from "@/engine/skillIndex"
@@ -42,7 +43,7 @@ export default function SkillMeter(props: { skill: ReportSkillSummary }) {
         <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 min-w-0">
             <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                 <h2 className="font-extrabold text-lg text-foreground">Skill meter</h2>
-                <span className="text-xs text-foregroundGrey">Rolling {SKILL_WINDOW_DAYS}-day skill · recalculated each day</span>
+                <span className="text-xs text-foregroundGrey">Last {SKILL_WINDOW_DAYS} days · great moves and brilliants last {SKILL_BONUS_WINDOW_DAYS} days</span>
             </div>
             {hasGames ? (
                 <>

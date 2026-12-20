@@ -3,8 +3,9 @@
 // Great moves and brilliants are inside log10 but outside the square.
 // meanAccuracy is a fraction from 0 to 1 (80% = 0.8). Losses add no wins and
 // no penalty to the formula; they only enter the Elo median and accuracy.
-// The index is recalculated for every day from rated games in the last
-// SKILL_WINDOW_DAYS days, so old games drop out instead of compounding.
+// Elo, wins and mean accuracy use the last SKILL_WINDOW_DAYS days. Great moves
+// and brilliants use the shorter last SKILL_BONUS_WINDOW_DAYS days. The index
+// is recalculated for every day, so old games drop out instead of compounding.
 
 export interface SkillLevelBand {
     id: string,
@@ -32,6 +33,7 @@ export const SKILL_LEVEL_BANDS: SkillLevelBand[] = [
 
 export const SKILL_DAILY_MIN_DAYS = 5
 export const SKILL_WINDOW_DAYS = 30
+export const SKILL_BONUS_WINDOW_DAYS = 3
 
 export const SKILL_INDEX_FORMULA = "log10((Elo × wins × mean accuracy)² × great moves × brilliants)"
 export const SKILL_INDEX_FORMULA_TEXT = `(${SKILL_INDEX_FORMULA} − 4) × 5`
@@ -206,17 +208,22 @@ function addSkillGame(state: WindowSkillState, game: SkillGameInput) {
     state.brilliants += game.brilliants.total
 }
 
-function removeSkillGame(state: WindowSkillState, game: SkillGameInput) {
+// Elo, wins and accuracy leave after SKILL_WINDOW_DAYS. Great moves and
+// brilliants are removed separately after SKILL_BONUS_WINDOW_DAYS.
+function removeBaseSkillGame(state: WindowSkillState, game: SkillGameInput) {
     removeSorted(state.elos, game.elo as number)
     state.games = Math.max(0, state.games - 1)
     if (game.result === "win") state.wins = Math.max(0, state.wins - 1)
     state.accuracyWeighted -= (game.accuracy as number) * game.ratedMoves
     state.ratedMoves = Math.max(0, state.ratedMoves - game.ratedMoves)
-    state.greatMoves = Math.max(0, state.greatMoves - (game.moveCounts.great ?? 0))
-    state.brilliants = Math.max(0, state.brilliants - game.brilliants.total)
 
     if (state.ratedMoves === 0) state.accuracyWeighted = 0
     if (state.accuracyWeighted < 0 && state.accuracyWeighted > -1e-6) state.accuracyWeighted = 0
+}
+
+function removeBonusSkillGame(state: WindowSkillState, game: SkillGameInput) {
+    state.greatMoves = Math.max(0, state.greatMoves - (game.moveCounts.great ?? 0))
+    state.brilliants = Math.max(0, state.brilliants - game.brilliants.total)
 }
 
 function skillInputs(state: WindowSkillState): SkillInputs {
@@ -243,8 +250,9 @@ function pad2(value: number) {
 }
 
 // One point per calendar day from the first rated game to the last. Each point
-// is recalculated from the rated games in the rolling window that ends on that
-// day, so earlier days never add into later days.
+// is recalculated from the rated games in the rolling windows that end on that
+// day: Elo, wins and accuracy from the last SKILL_WINDOW_DAYS days; great moves
+// and brilliants from the last SKILL_BONUS_WINDOW_DAYS days.
 export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     const rated = ratedSkillGames(games)
     if (!rated.length) return []
@@ -257,11 +265,13 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     const points: SkillPoint[] = []
     let addIndex = 0
     let removeIndex = 0
+    let bonusRemoveIndex = 0
 
     for (const date = new Date(start); date.getTime() <= end; date.setDate(date.getDate() + 1)) {
         const dayStart = date.getTime()
         const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime()
         const windowStart = new Date(date.getFullYear(), date.getMonth(), date.getDate() - (SKILL_WINDOW_DAYS - 1)).getTime()
+        const bonusWindowStart = new Date(date.getFullYear(), date.getMonth(), date.getDate() - (SKILL_BONUS_WINDOW_DAYS - 1)).getTime()
         let gamesThatDay = 0
 
         while (addIndex < rated.length) {
@@ -275,8 +285,15 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
         while (removeIndex < addIndex) {
             const game = rated[removeIndex]
             if (!game || game.endTime >= windowStart) break
-            removeSkillGame(state, game)
+            removeBaseSkillGame(state, game)
             removeIndex++
+        }
+
+        while (bonusRemoveIndex < addIndex) {
+            const game = rated[bonusRemoveIndex]
+            if (!game || game.endTime >= bonusWindowStart) break
+            removeBonusSkillGame(state, game)
+            bonusRemoveIndex++
         }
 
         const inputs = skillInputs(state)

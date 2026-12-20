@@ -5,7 +5,7 @@ import { useMemo, useState } from "react"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportGame, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
-import { formatSkillIndex, SKILL_INDEX_FORMULA_TEXT, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import { formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_INDEX_FORMULA_TEXT, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import RatingSVG from "../svg/rating"
 import RatingMethodology from "./ratingMethodology"
 import MovePie from "./movePie"
@@ -285,8 +285,8 @@ export default function ReportResults(props: {
                                         { label: "Estimated Elo", value: `${summary.skill.inputs.elo}`, detail: `Median in last ${SKILL_WINDOW_DAYS} days` },
                                         { label: "Wins", value: `${summary.skill.inputs.wins}`, detail: `of ${summary.skill.games} rated games` },
                                         { label: "Mean accuracy", value: `${(summary.skill.inputs.meanAccuracy * 100).toFixed(1)}%`, detail: "Weighted by rated moves" },
-                                        { label: "Great moves", value: `${summary.skill.inputs.greatMoves}`, detail: `In last ${SKILL_WINDOW_DAYS} days` },
-                                        { label: "Brilliants", value: `${summary.skill.inputs.brilliants}`, detail: `In last ${SKILL_WINDOW_DAYS} days` },
+                                        { label: "Great moves", value: `${summary.skill.inputs.greatMoves}`, detail: `In last ${SKILL_BONUS_WINDOW_DAYS} days` },
+                                        { label: "Brilliants", value: `${summary.skill.inputs.brilliants}`, detail: `In last ${SKILL_BONUS_WINDOW_DAYS} days` },
                                         { label: "Rated games", value: `${summary.skill.games}`, detail: `In last ${SKILL_WINDOW_DAYS} days` },
                                     ].map(item => (
                                         <div key={item.label} className="bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-0.5 min-w-0">
@@ -297,7 +297,7 @@ export default function ReportResults(props: {
                                     ))}
                                 </div>
                                 <p className="text-xs text-foregroundGrey leading-snug">{summary.skill.level.description}</p>
-                                <p className="text-[11px] text-foregroundGrey leading-snug">Formula: {SKILL_INDEX_FORMULA_TEXT}. Mean accuracy is a 0–1 fraction. The index uses the last {SKILL_WINDOW_DAYS} days of rated games and is recalculated each day. Losses add no win and no extra penalty.</p>
+                                <p className="text-[11px] text-foregroundGrey leading-snug">Formula: {SKILL_INDEX_FORMULA_TEXT}. Mean accuracy is a 0–1 fraction. Elo, wins and accuracy use the last {SKILL_WINDOW_DAYS} days; great moves and brilliants use the last {SKILL_BONUS_WINDOW_DAYS} days. The index is recalculated each day. Losses add no win and no extra penalty.</p>
                             </>
                         ) : (
                             <div className="h-[150px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">

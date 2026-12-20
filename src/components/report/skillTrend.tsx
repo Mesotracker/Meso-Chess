@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { SkillPoint } from "@/engine/skillIndex"
-import { formatSkillAxis, formatSkillIndex, SKILL_INDEX_FORMULA_TEXT, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_INDEX_FORMULA_TEXT, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import { formatReportDate } from "./format"
 
 const HEIGHT = 210
@@ -113,7 +113,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
         : "Oldest to newest"
 
     const activeDetail = active
-        ? `${active.games} ${active.games === 1 ? "game" : "games"} in last ${SKILL_WINDOW_DAYS} days · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${(active.meanAccuracy * 100).toFixed(1)}% avg · ${active.elo} Elo · ${active.greatMoves} great · ${active.brilliants} brilliant`
+        ? `${active.games} ${active.games === 1 ? "game" : "games"} in last ${SKILL_WINDOW_DAYS} days · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${(active.meanAccuracy * 100).toFixed(1)}% avg · ${active.elo} Elo · ${active.greatMoves} great + ${active.brilliants} brilliant in last ${SKILL_BONUS_WINDOW_DAYS} days`
         : ""
 
     return (
@@ -123,7 +123,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                Skill index for each day with rated games, recalculated from the last {SKILL_WINDOW_DAYS} days: {SKILL_INDEX_FORMULA_TEXT}. Mean accuracy is a 0–1 fraction. Old games leave the window, so the index does not compound.
+                Skill index for each day with rated games: Elo, wins and mean accuracy from the last {SKILL_WINDOW_DAYS} days; great moves and brilliants from the last {SKILL_BONUS_WINDOW_DAYS} days. Formula: {SKILL_INDEX_FORMULA_TEXT}. Mean accuracy is a 0–1 fraction. Old games leave the windows, so the index does not compound.
             </p>
             {hasTrend ? (
                 <>

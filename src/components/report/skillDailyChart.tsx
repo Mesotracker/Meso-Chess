@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { SkillDailyPoint } from "@/engine/skillIndex"
-import { formatSkillAxis, formatSkillIndex, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import { formatReportDay } from "./format"
 import { getSkillScale } from "./skillTrend"
 
@@ -76,7 +76,7 @@ export default function SkillDailyChart(props: { points: SkillDailyPoint[] }) {
         : "First to last day"
 
     const activeDetail = active
-        ? `${active.games} ${active.games === 1 ? "game" : "games"} in last ${SKILL_WINDOW_DAYS} days · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${(active.meanAccuracy * 100).toFixed(1)}% avg · ${active.elo} Elo · ${active.greatMoves} great · ${active.brilliants} brilliant`
+        ? `${active.games} ${active.games === 1 ? "game" : "games"} in last ${SKILL_WINDOW_DAYS} days · ${active.wins} ${active.wins === 1 ? "win" : "wins"} · ${(active.meanAccuracy * 100).toFixed(1)}% avg · ${active.elo} Elo · ${active.greatMoves} great + ${active.brilliants} brilliant in last ${SKILL_BONUS_WINDOW_DAYS} days`
         : ""
 
     return (
@@ -86,7 +86,7 @@ export default function SkillDailyChart(props: { points: SkillDailyPoint[] }) {
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                Shown for intervals of {points.length} days. Each point is the skill index for that day, recalculated from rated games in the last {SKILL_WINDOW_DAYS} days (not cumulative). Dots mark days with games.
+                Shown for intervals of {points.length} days. Each point is the skill index for that day: Elo, wins and mean accuracy from the last {SKILL_WINDOW_DAYS} days; great moves and brilliants from the last {SKILL_BONUS_WINDOW_DAYS} days. Not cumulative. Dots mark days with games.
             </p>
             {hasData ? (
                 <>

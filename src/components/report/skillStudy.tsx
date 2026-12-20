@@ -1,5 +1,6 @@
 import {
     getSkillBandRangeLabel,
+    SKILL_BONUS_WINDOW_DAYS,
     SKILL_INDEX_FORMULA_TEXT,
     SKILL_LEVEL_BANDS,
     SKILL_WINDOW_DAYS,
@@ -22,11 +23,11 @@ export default function SkillStudy(props: { currentBandId?: string }) {
             </div>
 
             <ul className="text-xs text-foregroundGrey leading-snug list-disc pl-5 flex flex-col gap-1">
-                <li><span className="font-bold text-foreground">Elo</span> is the median estimated game rating in the window.</li>
-                <li><span className="font-bold text-foreground">Wins</span> counts the games won in the window. Losses add no win and no penalty; they only enter the Elo median and accuracy average.</li>
-                <li><span className="font-bold text-foreground">Mean accuracy</span> is the average accuracy over rated moves in the window, written as a fraction from 0 to 1 (80% = 0.8).</li>
-                <li><span className="font-bold text-foreground">Great moves</span> and <span className="font-bold text-foreground">brilliants</span> are totals for the player in the window. They are inside the log10 term, multiplied with the squared (Elo × wins × mean accuracy) term, so they raise the index without being squared.</li>
-                <li>Each day is recalculated from the last {SKILL_WINDOW_DAYS} days of rated games. Old games drop out of the window, so the index does not compound.</li>
+                <li><span className="font-bold text-foreground">Elo</span> is the median estimated game rating in the last {SKILL_WINDOW_DAYS} days.</li>
+                <li><span className="font-bold text-foreground">Wins</span> counts the games won in the last {SKILL_WINDOW_DAYS} days. Losses add no win and no penalty; they only enter the Elo median and accuracy average.</li>
+                <li><span className="font-bold text-foreground">Mean accuracy</span> is the average accuracy over rated moves in the last {SKILL_WINDOW_DAYS} days, written as a fraction from 0 to 1 (80% = 0.8).</li>
+                <li><span className="font-bold text-foreground">Great moves</span> and <span className="font-bold text-foreground">brilliants</span> are totals for the player in the last {SKILL_BONUS_WINDOW_DAYS} days. They are inside the log10 term, multiplied with the squared (Elo × wins × mean accuracy) term, so they raise the index without being squared.</li>
+                <li>Each day is recalculated: Elo, wins and accuracy come from the last {SKILL_WINDOW_DAYS} days, and great moves and brilliants come from the last {SKILL_BONUS_WINDOW_DAYS} days of rated games. Old games drop out, so the index does not compound.</li>
                 <li>A window with no wins, no great moves or no brilliant moves gives an index of 0, because the formula multiplies by all of them.</li>
             </ul>
 
