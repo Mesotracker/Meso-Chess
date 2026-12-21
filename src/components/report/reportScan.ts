@@ -134,7 +134,9 @@ export async function scanReportGames(
 
             // Searches inside each game run across the same worker pool as the
             // single-game review, so a scan uses every available core.
-            const createdPool = await withTimeout(createReviewPool(created, settings, signal, settings.isMobile ? 3 : 4), ENGINE_TIMEOUT, signal)
+            // Report scans run many tiny searches. Separate single-threaded
+            // workers run several positions at once and keep the scan fast.
+            const createdPool = await withTimeout(createReviewPool(created, settings, signal, settings.isMobile ? 3 : 4, true), ENGINE_TIMEOUT, signal)
             pool = createdPool
 
             if (signal.aborted) {

@@ -163,7 +163,7 @@ export function CompareSkillChart(props: { first: ComparePlayer, second: Compare
 
         return points.map((point, index) => {
             const isActive = active?.dayKey === point.dayKey
-            const showDot = allDots || !point.carried || isActive || index === 0 || index === points.length - 1
+            const showDot = allDots || isActive || index === 0 || index === points.length - 1
             if (!showDot) return null
 
             return (
@@ -171,13 +171,12 @@ export function CompareSkillChart(props: { first: ComparePlayer, second: Compare
                     key={point.dayKey}
                     cx={getX(point.time)}
                     cy={getY(point.index)}
-                    r={isActive ? 5 : point.carried ? 1.8 : 2.8}
+                    r={isActive ? 5 : 2.8}
                     fill={color}
-                    opacity={point.carried && !isActive ? 0.6 : 1}
                     stroke={isActive ? "var(--foreground)" : "var(--evaluationBarBlack)"}
                     strokeWidth={isActive ? 2 : 1}
                 >
-                    <title>{`${name} · ${formatReportDate(point.time)}: skill ${formatSkillIndex(point.index)}${point.carried ? " (held, no new score)" : ""} (${point.level.label})`}</title>
+                    <title>{`${name} · ${formatReportDate(point.time)}: skill ${formatSkillIndex(point.index)} (${point.level.label})`}</title>
                 </circle>
             )
         })
@@ -190,7 +189,7 @@ export function CompareSkillChart(props: { first: ComparePlayer, second: Compare
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                Daily skill points for both players, layered on one time axis. Days without a scored game hold the last score, so breaks do not drop to 0.
+                Scored skill days for both players, layered on one time axis. Only days with a scored game are plotted, so breaks do not drop to 0.
             </p>
             <PlayerLegend first={first.username} second={second.username} />
             {hasData ? (
@@ -202,7 +201,7 @@ export function CompareSkillChart(props: { first: ComparePlayer, second: Compare
                             tabIndex={0}
                             className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted"
                             role="img"
-                            aria-label={`Skill over time for ${first.username} and ${second.username} across ${days.length} daily ${days.length === 1 ? "point" : "points"}. ${activeLabel}. Use left and right arrow keys to move through days.`}
+                            aria-label={`Skill over time for ${first.username} and ${second.username} across ${days.length} scored ${days.length === 1 ? "day" : "days"}. ${activeLabel}. Use left and right arrow keys to move through days.`}
                             onMouseMove={hoverDay}
                             onMouseLeave={() => setHovered(null)}
                             onClick={hoverDay}

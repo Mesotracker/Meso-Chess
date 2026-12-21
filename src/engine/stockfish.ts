@@ -386,14 +386,15 @@ export function reportBookNodeBudgetForDepth(depth: number) {
 
 // A report search is very small, so a claimed brilliant is checked again with
 // a larger budget before it is kept. This keeps shallow sacrifice blunders
-// out of the brilliant count without slowing down normal moves.
-const REPORT_VERIFY_NODES_AT_DEPTH_8 = 15_000
+// out of the brilliant count without slowing down normal moves. Only brilliant
+// candidates are checked, so the extra work stays a small part of a scan.
+const REPORT_VERIFY_NODES_AT_DEPTH_8 = 1_500
 
 export function reportVerifyNodeBudgetForDepth(depth: number) {
     const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
     const budget = REPORT_VERIFY_NODES_AT_DEPTH_8 * Math.pow(2, (safeDepth - 8) / 3)
 
-    return Math.max(5000, Math.round(budget / 500) * 500)
+    return Math.max(1000, Math.round(budget / 500) * 500)
 }
 
 async function setHashValue(stockfish: Worker, hash: number) {
@@ -607,11 +608,6 @@ const BRILLIANT_MAX_MATERIAL_BEFORE = 8
 // check with the larger verification search.
 const BRILLIANT_CANDIDATE_MIN_EVAL = -1.5
 const BRILLIANT_CANDIDATE_MAX_EVAL_BEFORE = 7
-// A light report search can call a sound move a mistake, or miss the cost of
-// a real one. A move that loses this much or more is checked again with the
-// larger verification search.
-const REPORT_SUSPICIOUS_LOSS = 0.8
-
 function isBrilliantRating(rating: moveRating) {
     return rating === 'genius' || rating === 'tacticalBrilliant' || rating === 'terminalBrilliant'
 }
@@ -1385,7 +1381,7 @@ function checkWorkerReady(worker: Worker, timeoutMs = 2000): Promise<boolean> {
 // Game review positions do not depend on each other, so they can run at the
 // same time on a few single-threaded engines. This scales close to linearly
 // with the number of workers, unlike adding threads to one search.
-export async function createReviewPool(primary: Worker, settings: EngineSettings, signal?: AbortSignal, poolLimit?: number): Promise<ReviewWorkerPool> {
+export async function createReviewPool(primary: Worker, settings: EngineSettings, signal?: AbortSignal, poolLimit?: number, preferWorkers = false): Promise<ReviewWorkerPool> {
     const cores = navigator.hardwareConcurrency ?? 2
     const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
 
@@ -1407,8 +1403,10 @@ export async function createReviewPool(primary: Worker, settings: EngineSettings
 
     // With shared memory threads the main engine already uses several cores,
     // and one node-limited search keeps all of them busy. Extra workers would
-    // only load more copies of the engine without adding speed.
-    if (wasmThreadsSupported()) return { workers: [primary], close: () => { } }
+    // only load more copies of the engine without adding speed. Batch scans
+    // with many tiny searches are different: separate workers run several
+    // positions at once and avoid thread sync cost on every search.
+    if (wasmThreadsSupported() && !preferWorkers) return { workers: [primary], close: () => { } }
 
     const helperHash = settings.isMobile ? 16 : 32
     const helperCount = poolSize - 1
@@ -1766,7 +1764,6 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             move: Move,
             previousMove?: Move,
             shallowBrilliant: boolean,
-            suspicious: boolean,
             previousStaticEvals: string[][],
             previousSacrifice: boolean,
         }
@@ -1834,17 +1831,12 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                     && beforeNotWinning
                     && materialBalance(rawMove.before, rawMove.color) < BRILLIANT_MAX_MATERIAL_BEFORE
                     && isSacrifice(rawMove)
-                // Moves that lose ground in the light search get the same
-                // check, so a shallow error does not distort the accuracy.
-                const suspicious = !shallowBrilliant && notBookOrForced && beforeScore - afterScore >= REPORT_SUSPICIOUS_LOSS
-
-                if (shallowBrilliant || possibleSacrifice || suspicious) {
+                if (shallowBrilliant || possibleSacrifice) {
                     verifyCandidates.push({
                         index: moves.length - 1,
                         move: rawMove,
                         previousMove: previousRawMove,
                         shallowBrilliant,
-                        suspicious,
                         previousStaticEvals: previousStaticEvals.slice(0, 4),
                         previousSacrifice,
                     })
@@ -1872,9 +1864,9 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         if (failure) throw failure
         if (signal.aborted) throw new Error('canceled')
 
-        // Report scans use a very small node budget. Check every plausible
-        // sacrifice, claimed brilliant and suspicious move again with a
-        // larger search before the results enter the report.
+        // Report scans use a very small node budget. Check every claimed
+        // brilliant and plausible sacrifice again with a larger search before
+        // the results enter the report. Normal moves keep the fast scan.
         if (lite && verifyCandidates.length) {
             const verifyNodes = reportVerifyNodeBudgetForDepth(depth)
 
@@ -1968,10 +1960,9 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
 
                     const nowBrilliant = isBrilliantRating(checked.moveRating)
                     const wasBrilliant = Boolean(verifiedMove.moveRating && isBrilliantRating(verifiedMove.moveRating))
-                    // Suspicious moves take the verified rating. Other moves
-                    // only change when the verified search finds or removes a
-                    // brilliant.
-                    if (candidate.suspicious || nowBrilliant || wasBrilliant) {
+                    // Verified candidates only change when the larger search
+                    // finds or removes a brilliant.
+                    if (nowBrilliant || wasBrilliant) {
                         verifiedMove.moveRating = checked.moveRating
                     }
                     verifiedMove.verified = true
