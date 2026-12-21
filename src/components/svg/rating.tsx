@@ -853,6 +853,15 @@ function Blunder({ size }: { size: number }) {
     )
 }
 
+function Tricky({ size }: { size: number }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+            <ellipse style={{ fill: "#9d6fe0", fillOpacity: 1 }} cx={60} cy={59.773922} rx={60} ry={59.773922} />
+            <text x={60} y={82} textAnchor="middle" fontSize={70} fontWeight={800} fontFamily="Arial, Helvetica, sans-serif" fill="#ffffff">!?</text>
+        </svg>
+    )
+}
+
 function Forced({ size }: { size: number }) {
     return (
         <svg
@@ -981,6 +990,8 @@ function RatingSVG({ rating, size, dataset, draggable, className, style, title }
                         return <Tactical {...ratingProps} />
                     case 'great':
                         return <Great {...ratingProps} />
+                    case 'tricky':
+                        return <Tricky {...ratingProps} />
                     case 'genius':
                         return <Brilliant {...ratingProps} />
                     case 'tacticalBrilliant':

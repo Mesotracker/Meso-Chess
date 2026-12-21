@@ -10,7 +10,7 @@ import type { move as EngineMove, openings } from "./stockfish"
 // catching the tactics that create great moves and brilliants.
 export const BRILLIANT_FINDER_DEPTH = 8
 
-const BRILLIANT_CACHE_VERSION = 3
+const BRILLIANT_CACHE_VERSION = 5
 
 function brilliantCacheKey(url: string, depth: number) {
     return `brilliants:v${BRILLIANT_CACHE_VERSION}:${depth}:${url}`
@@ -69,7 +69,7 @@ export interface BrilliantScanResult {
 const GREAT_RATINGS: moveRating[] = ["great"]
 const BRILLIANT_RATINGS: moveRating[] = ["genius", "tacticalBrilliant", "terminalBrilliant"]
 const ERROR_RATINGS: moveRating[] = ["mistake", "blunder", "critical"]
-const WASTED_RATINGS: moveRating[] = ["mistake", "blunder", "critical", "basic"]
+const WASTED_RATINGS: moveRating[] = ["mistake", "blunder", "critical", "basic", "tricky"]
 
 // A missed chance has to actually cost something. The sacrifice threshold is
 // lower because a tactical sacrifice is rarer than an ordinary better move.

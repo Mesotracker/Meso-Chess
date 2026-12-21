@@ -52,6 +52,7 @@ export default {
         highlightBrilliant: "var(--highlightBrilliant)",
         highlightGenius: "var(--highlightGenius)",
         highlightGreat: "var(--highlightGreat)",
+        highlightTricky: "var(--highlightTricky)",
         highlightBest: "var(--highlightBest)",
         highlightExcellent: "var(--highlightExcellent)",
         highlightGood: "var(--highlightGood)",

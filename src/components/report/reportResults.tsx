@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useMemo, useState } from "react"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
-import type { ReportGame, ReportRange, ReportSummary } from "@/engine/playerReport"
+import type { ReportConfidence, ReportGame, ReportRange, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
 import { formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import RatingSVG from "../svg/rating"
@@ -57,6 +57,14 @@ function resultClass(result: "win" | "loss" | "draw") {
 
 function accuracyText(value: number | null) {
     return value === null ? "—" : `${value.toFixed(1)}%`
+}
+
+function confidenceLabel(value: ReportConfidence) {
+    return value === "high" ? "High" : value === "medium" ? "Medium" : "Low"
+}
+
+function confidenceClass(value: ReportConfidence) {
+    return value === "high" ? "text-winGreen" : value === "medium" ? "text-foregroundGrey" : "text-warning"
 }
 
 function phaseAccuracy(game: ReportGame) {
@@ -253,7 +261,7 @@ export default function ReportResults(props: {
                 <StatCard
                     label="Average accuracy"
                     value={summary.averageAccuracy === null ? "—" : `${summary.averageAccuracy.toFixed(1)}%`}
-                    detail={summary.averageAccuracy === null ? "Not enough ratable games" : `Across ${summary.totalRatedMoves} rated moves`}
+                    detail={summary.averageAccuracy === null ? "Not enough ratable games" : `Across ${summary.totalRatedMoves} rated moves${summary.confidence ? ` · ${confidenceLabel(summary.confidence)} confidence` : ""}`}
                 />
                 <StatCard
                     label="Games scanned"
@@ -543,7 +551,12 @@ export default function ReportResults(props: {
                                         <span className={`inline-block px-2 py-0.5 rounded-borderRoundness text-xs font-extrabold ${resultClass(game.result)}`}>{resultLabel(game.result)}</span>
                                     </td>
                                     <td className="py-2 px-2 text-right font-bold whitespace-nowrap text-foregroundGrey" title={phaseTooltip(game)}>{phaseAccuracy(game)}</td>
-                                    <td className="py-2 px-2 text-right font-bold" title={`${game.ratedMoves} rated moves${game.acpl !== null ? ` · ${game.acpl.toFixed(0)} ACPL` : ""}`}>{accuracyText(game.accuracy)}</td>
+                                    <td className="py-2 px-2 text-right font-bold whitespace-nowrap" title={`${game.ratedMoves} rated moves${game.verifiedMoves ? ` · ${game.verifiedMoves} re-checked` : ""} · ${confidenceLabel(game.confidence)} confidence${game.acpl !== null ? ` · ${game.acpl.toFixed(0)} ACPL` : ""}`}>
+                                        {accuracyText(game.accuracy)}
+                                        {game.accuracy === null ? "" : (
+                                            <span className={`ml-1.5 inline-block align-middle text-[10px] uppercase tracking-wide font-extrabold ${confidenceClass(game.confidence)}`}>{confidenceLabel(game.confidence)}</span>
+                                        )}
+                                    </td>
                                     <td className="py-2 px-2 text-right font-bold">{game.elo ?? "—"}</td>
                                     <td className={`py-2 pl-2 pr-3 text-right font-bold ${game.brilliants.total ? "text-highlightGenius" : "text-foregroundGrey"}`}>{game.brilliants.total || "—"}</td>
                                 </tr>
@@ -556,6 +569,9 @@ export default function ReportResults(props: {
                         </tbody>
                     </table>
                 </div>
+                <p className="text-[11px] text-foregroundGrey leading-snug">
+                    Accuracy confidence: Low, Medium or High. It comes from rated moves, scan depth and how many of your moves were checked again with a larger search.
+                </p>
             </div>
 
             <div id="methodology" className="scroll-mt-4">

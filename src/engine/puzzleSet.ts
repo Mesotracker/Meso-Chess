@@ -29,7 +29,7 @@ export interface Puzzle {
     timeClass: string,
 }
 
-const PUZZLE_CACHE_VERSION = 3
+const PUZZLE_CACHE_VERSION = 5
 
 function puzzleCacheKey(url: string, depth: number) {
     return `puzzles:v${PUZZLE_CACHE_VERSION}:${depth}:${url}`
@@ -55,7 +55,7 @@ const KIND_LABEL: Record<PuzzleKind, string> = {
 
 const BRILLIANT_RATINGS: moveRating[] = ["genius", "tacticalBrilliant", "terminalBrilliant"]
 const ERROR_RATINGS: moveRating[] = ["mistake", "blunder", "critical"]
-const WASTED_RATINGS: moveRating[] = ["mistake", "blunder", "critical", "basic"]
+const WASTED_RATINGS: moveRating[] = ["mistake", "blunder", "critical", "basic", "tricky"]
 
 const MISSED_BRILLIANT_LOSS = 1.5
 const MISSED_GREAT_LOSS = 2

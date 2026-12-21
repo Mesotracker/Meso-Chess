@@ -35,6 +35,7 @@ const HIGHLIGHT_COLORS = {
     best: "var(--highlightBest)",
     tactical: "var(--highlightTactical)",
     great: "var(--highlightGreat)",
+    tricky: "var(--highlightTricky)",
     genius: "var(--highlightBrilliant)",
     tacticalBrilliant: "var(--highlightTacticalBrilliant)",
     terminalBrilliant: "var(--highlightTerminalBrilliant)",

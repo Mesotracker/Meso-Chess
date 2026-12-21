@@ -6,6 +6,9 @@ export interface AccuracyMove {
     moveRating?: moveRating,
     whiteEval?: number | null,
     mateInWhite?: number | null,
+    // True when the move delivered checkmate. The winner is the side that
+    // just moved, which is stored in the sign of whiteEval.
+    checkmate?: boolean,
 }
 
 type Board = ({ type: string, color: 'w' | 'b' } | null)[][]
@@ -58,6 +61,12 @@ const ACCURACY_SCALE = 103.1668
 const ACCURACY_DECAY = 0.04354
 const ACCURACY_OFFSET = 3.1669
 const MISSED_MATE_ACCURACY_CAP = 55
+// A forced mate scores by distance, not as a flat 100% win. Mate in 1 is a sure
+// win, and each extra move lowers the win chance by one point, down to a cap.
+// The losing side gets the same small edge back, so a slow mate costs a little
+// accuracy and a quick one scores higher.
+const MATE_DISTANCE_STEP = 0.01
+const MATE_MAX_DISTANCE = 20
 
 // Game rating calibration. Accuracy sets the base of the scale (90% accuracy is
 // around 2400 Elo) and the moves actually played nudge it up or down. Accuracy
@@ -69,6 +78,7 @@ export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
     tacticalBrilliant: 70,
     genius: 60,
     great: 15,
+    tricky: 0,
     tactical: 5,
     best: 3,
     good: 0,
@@ -135,10 +145,30 @@ export function avg(values: number[]) {
     return values.reduce((total, value) => total + value, 0) / values.length
 }
 
+// Win chance for White when one side has a forced mate in N moves. The step
+// gets smaller than a normal eval edge on purpose: the mate is still forced,
+// so only the distance changes how sure the win is.
+function mateWinProbabilityForWhite(mateInWhite: number) {
+    const distance = Math.min(Math.max(Math.abs(mateInWhite), 1), MATE_MAX_DISTANCE)
+    const edge = MATE_DISTANCE_STEP * (distance - 1)
+    return mateInWhite > 0 ? 1 - edge : edge
+}
+
+// A missed mate costs more when the mate was close. The cap is lower for a
+// mate in 1 or 2 because the chance was clear.
+function missedMateAccuracyCap(mateBefore: number) {
+    const distance = Math.abs(mateBefore)
+    if (distance <= 1) return 45
+    if (distance === 2) return 50
+    return MISSED_MATE_ACCURACY_CAP
+}
+
 export function evalToWhiteWinProbability(move: AccuracyMove): number | null {
+    if (move.checkmate) return (move.whiteEval ?? 0) > 0 ? 1 : 0
+
     if (move.mateInWhite !== undefined && move.mateInWhite !== null) {
         if (move.mateInWhite === 0) return null
-        return move.mateInWhite > 0 ? 1 : 0
+        return mateWinProbabilityForWhite(move.mateInWhite)
     }
 
     if (move.whiteEval === undefined || move.whiteEval === null) return null
@@ -197,11 +227,12 @@ export function getMoveAccuracy(previousMove: AccuracyMove, currentMove: Accurac
     let accuracy = ACCURACY_SCALE * Math.exp(-ACCURACY_DECAY * winProbabilityDrop) - ACCURACY_OFFSET
 
     // A missed forced mate often looks harmless in centipawns, so cap it
-    // explicitly when the mover had mate and no longer has one.
+    // explicitly when the mover had mate and no longer has one. A close mate
+    // costs more than a long one. Delivering checkmate is not a missed mate.
     const mateBefore = mateForMover(previousMove, mover)
     const mateAfter = mateForMover(currentMove, mover)
-    if (mateBefore !== null && mateBefore > 0 && (mateAfter === null || mateAfter <= 0)) {
-        accuracy = Math.min(accuracy, MISSED_MATE_ACCURACY_CAP)
+    if (!currentMove.checkmate && mateBefore !== null && mateBefore > 0 && (mateAfter === null || mateAfter <= 0)) {
+        accuracy = Math.min(accuracy, missedMateAccuracyCap(mateBefore))
     }
 
     return {

@@ -59,7 +59,7 @@ export interface ReviewFactsInput {
     openingName?: string | null,
 }
 
-export const GAME_REVIEW_VERSION = 3
+export const GAME_REVIEW_VERSION = 5
 export const RECENT_REVIEWS_EVENT = "meso:recent-reviews"
 export const REVIEW_DEPTHS = [
     { label: "Quick", depth: 12 },
@@ -75,6 +75,7 @@ export const KEY_MOMENT_RATINGS: moveRating[] = [
     "blunder",
     "mistake",
     "great",
+    "tricky",
     "genius",
     "tacticalBrilliant",
     "terminalBrilliant",
@@ -395,7 +396,7 @@ function formatMoveAnnotations(current: move, bestBefore?: string) {
     const text = [label, comment].filter(Boolean).join(": ")
     if (text) annotations.push(text)
 
-    if (bestBefore && bestBefore !== current.san && current.moveRating && ["critical", "blunder", "mistake", "basic", "good"].includes(current.moveRating)) {
+    if (bestBefore && bestBefore !== current.san && current.moveRating && ["critical", "blunder", "mistake", "basic", "good", "tricky"].includes(current.moveRating)) {
         annotations.push(`Best was ${bestBefore}`)
     }
 

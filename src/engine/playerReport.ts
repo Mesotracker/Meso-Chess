@@ -104,6 +104,8 @@ export interface ReportTimeClass {
 
 export type ReportMoveCounts = Partial<Record<moveRating, number>>
 
+export type ReportConfidence = "low" | "medium" | "high"
+
 export interface ReportGame {
     url: string,
     endTime: number,
@@ -128,6 +130,8 @@ export interface ReportGame {
     openingName: string | null,
     reachedWinning: boolean,
     reachedLosing: boolean,
+    confidence: ReportConfidence,
+    verifiedMoves: number,
 }
 
 export interface ReportColorStats {
@@ -187,6 +191,7 @@ export interface ReportSummary {
     totalRatedMoves: number,
     estimatedElo: number | null,
     eloInterval: { low: number, high: number } | null,
+    confidence: ReportConfidence | null,
     skill: ReportSkillSummary,
     totalBrilliants: number,
     gamesWithBrilliants: number,
@@ -548,7 +553,22 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
-export const REPORT_ANALYSIS_VERSION = 7
+export const REPORT_ANALYSIS_VERSION = 9
+
+// How much to trust one game's accuracy. Short games and light scans are
+// noisy, and a move that was checked again with a larger search is a stronger
+// fact. The points give low, medium or high confidence.
+export function accuracyConfidence(ratedMoves: number, depth: number, verifiedMoves: number): ReportConfidence {
+    // A short game is always a rough estimate, even when moves were re-checked.
+    if (ratedMoves < 8) return "low"
+
+    const movePoints = ratedMoves >= 20 ? 2 : 1
+    const depthPoints = depth >= 12 ? 2 : depth >= 8 ? 1 : 0
+    const verifyPoints = verifiedMoves >= 2 ? 2 : verifiedMoves >= 1 ? 1 : 0
+    const score = movePoints + depthPoints + verifyPoints
+
+    return score >= 5 ? "high" : score >= 3 ? "medium" : "low"
+}
 
 function reportGameCacheKey(url: string, depth: number) {
     return `report-game:v${REPORT_ANALYSIS_VERSION}:${depth}:${url}`
@@ -625,6 +645,9 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
     }
 
     const openingName = findOpening(game.pgn, getOpeningBookIndex(openings))?.name ?? null
+    // A parsed move's color is the side to move after it, so the player made
+    // the moves where the stored color is the other side.
+    const verifiedMoves = moves.filter(entry => entry.verified && entry.color !== color).length
 
     return {
         url: game.url,
@@ -654,6 +677,8 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
         openingName,
         reachedWinning,
         reachedLosing,
+        confidence: accuracyConfidence(ratedMoves, depth, verifiedMoves),
+        verifiedMoves,
     }
 }
 
@@ -992,6 +1017,20 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
     const loseOpportunities = games.filter(game => game.reachedLosing)
     const comebackPoints = loseOpportunities.reduce((total, game) => total + (game.result === "win" ? 1 : game.result === "draw" ? 0.5 : 0), 0)
 
+    // Report confidence follows the games, weighted by rated moves.
+    let confidenceValue = 0
+    let confidenceMoves = 0
+    for (const game of ratedGames) {
+        if (game.ratedMoves <= 0) continue
+        const value = game.confidence === "high" ? 2 : game.confidence === "medium" ? 1 : 0
+        confidenceValue += value * game.ratedMoves
+        confidenceMoves += game.ratedMoves
+    }
+    const confidenceAverage = confidenceMoves ? confidenceValue / confidenceMoves : null
+    const confidence: ReportConfidence | null = confidenceAverage === null
+        ? null
+        : confidenceAverage >= 1.5 ? "high" : confidenceAverage >= 0.75 ? "medium" : "low"
+
     const eloStdDev = standardDeviation(elos)
     const accuracyStdDev = standardDeviation(ratedGames.map(game => game.accuracy as number))
     let eloInterval: { low: number, high: number } | null = null
@@ -1008,6 +1047,7 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         totalRatedMoves,
         estimatedElo,
         eloInterval,
+        confidence,
         skill: buildSkillSummary(games),
         totalBrilliants,
         gamesWithBrilliants,

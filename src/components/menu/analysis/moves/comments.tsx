@@ -22,6 +22,7 @@ const RATING_FORMATS: Record<moveRating, string> = {
     best: RATING_FORMATS_GUIDE._isA_Move,
     tactical: RATING_FORMATS_GUIDE._isA_Move,
     great: RATING_FORMATS_GUIDE._isA_Move,
+    tricky: RATING_FORMATS_GUIDE._isA_Move,
     genius: RATING_FORMATS_GUIDE._isA_Move,
     tacticalBrilliant: RATING_FORMATS_GUIDE._isA_Move,
     terminalBrilliant: RATING_FORMATS_GUIDE._isA_Move,

@@ -11,6 +11,7 @@ interface PieGroup {
 const GROUPS: PieGroup[] = [
     { id: "brilliant", label: "Brilliant", members: ["genius", "tacticalBrilliant", "terminalBrilliant"], color: "var(--highlightGenius)" },
     { id: "great", label: "Great", members: ["great"], color: "var(--highlightGreat)" },
+    { id: "tricky", label: "Tricky", members: ["tricky"], color: "var(--highlightTricky)" },
     { id: "tactical", label: "Tactical", members: ["tactical"], color: "var(--highlightTactical)" },
     { id: "best", label: "Best", members: ["best"], color: "var(--highlightBest)" },
     { id: "good", label: "Good", members: ["good"], color: "#a6c97a" },

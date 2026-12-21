@@ -37,8 +37,55 @@ const PREVIOUS_RATINGS = [
     "forced",
 ] as const
 
+// Ratings used before the Tricky label was added. Old saved strings have no
+// prefix, so they are read with this list and Tricky starts switched on.
+const CURRENT_RATINGS = [
+    "critical",
+    "blunder",
+    "mistake",
+    "basic",
+    "book",
+    "good",
+    "best",
+    "tactical",
+    "great",
+    "genius",
+    "tacticalBrilliant",
+    "terminalBrilliant",
+    "forced",
+] as const
+
+const SERIALIZED_PREFIX = "v2:"
+
 function serializeRatings(usedRatings: usedRatings) {
-    return RATING_ORDER.map(rating => usedRatings[rating] ? 1 : 0).join('')
+    return SERIALIZED_PREFIX + RATING_ORDER.map(rating => usedRatings[rating] ? 1 : 0).join('')
+}
+
+function migrateCurrentRatings(serialized: string) {
+    const values = serialized.split('').map(Number)
+    const current: Record<typeof CURRENT_RATINGS[number], boolean> = {} as Record<typeof CURRENT_RATINGS[number], boolean>
+
+    CURRENT_RATINGS.forEach((rating, i) => {
+        current[rating] = values[i] === 1
+    })
+
+    return {
+        ...defaultUsedRatings,
+        critical: current.critical,
+        blunder: current.blunder,
+        mistake: current.mistake,
+        basic: current.basic,
+        book: current.book,
+        good: current.good,
+        best: current.best,
+        tactical: current.tactical,
+        great: current.great,
+        tricky: true,
+        genius: current.genius,
+        tacticalBrilliant: current.tacticalBrilliant,
+        terminalBrilliant: current.terminalBrilliant,
+        forced: current.forced,
+    }
 }
 
 function migrateOldRatings(serialized: string) {
@@ -68,9 +115,10 @@ function migrateOldRatings(serialized: string) {
 }
 
 function unserializeRatings(serialized: string) {
-    const values = serialized.split('').map(Number)
+    if (serialized.startsWith(SERIALIZED_PREFIX)) {
+        const values = serialized.slice(SERIALIZED_PREFIX.length).split('').map(Number)
+        if (values.length !== RATING_ORDER.length || values.some(value => isNaN(value))) throw new Error('Invalid serialized ratings')
 
-    if (values.length === RATING_ORDER.length && values.every(value => !isNaN(value))) {
         const unserialized: usedRatings = { ...defaultUsedRatings }
 
         RATING_ORDER.forEach((rating, i) => {
@@ -78,6 +126,12 @@ function unserializeRatings(serialized: string) {
         })
 
         return unserialized
+    }
+
+    const values = serialized.split('').map(Number)
+
+    if (values.length === CURRENT_RATINGS.length && values.every(value => !isNaN(value))) {
+        return migrateCurrentRatings(serialized)
     }
 
     if (values.length === PREVIOUS_RATINGS.length && values.every(value => !isNaN(value))) {

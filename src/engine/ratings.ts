@@ -1,6 +1,6 @@
-export type moveRating = "forced" | "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "tactical" | "great" | "genius" | "tacticalBrilliant" | "terminalBrilliant"
+export type moveRating = "forced" | "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "tactical" | "great" | "tricky" | "genius" | "tacticalBrilliant" | "terminalBrilliant"
 
-export type ratingGroup = "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "tactical" | "great" | "brilliant" | "forced"
+export type ratingGroup = "critical" | "blunder" | "mistake" | "basic" | "book" | "good" | "best" | "tactical" | "great" | "tricky" | "brilliant" | "forced"
 
 export interface RatingMeta {
     label: string,
@@ -20,6 +20,7 @@ export const RATING_ORDER: moveRating[] = [
     "best",
     "tactical",
     "great",
+    "tricky",
     "genius",
     "tacticalBrilliant",
     "terminalBrilliant",
@@ -36,6 +37,7 @@ export const RATING_META: Record<moveRating, RatingMeta> = {
     best: { label: "Best", group: "best", cssVar: "--highlightBest", textClass: "text-highlightBest", icon: "best" },
     tactical: { label: "Tactical", group: "tactical", cssVar: "--highlightTactical", textClass: "text-highlightTactical", icon: "tactical" },
     great: { label: "Great", group: "great", cssVar: "--highlightGreat", textClass: "text-highlightGreat", icon: "great" },
+    tricky: { label: "Tricky", group: "tricky", cssVar: "--highlightTricky", textClass: "text-highlightTricky", icon: "tricky" },
     genius: { label: "Genius", group: "brilliant", cssVar: "--highlightGenius", textClass: "text-highlightGenius", icon: "genius" },
     tacticalBrilliant: { label: "Tactical Brilliant", group: "brilliant", cssVar: "--highlightTacticalBrilliant", textClass: "text-highlightTacticalBrilliant", icon: "tacticalBrilliant" },
     terminalBrilliant: { label: "Terminal Brilliant", group: "brilliant", cssVar: "--highlightTerminalBrilliant", textClass: "text-highlightTerminalBrilliant", icon: "terminalBrilliant" },
@@ -62,6 +64,7 @@ export const SUMMARY_ROWS: SummaryRow[] = [
     { id: "best", label: "Best", members: ["best"], icon: "best", textClass: RATING_META.best.textClass, alwaysVisible: true },
     { id: "tactical", label: "Tactical", members: ["tactical"], icon: "tactical", textClass: RATING_META.tactical.textClass, alwaysVisible: true },
     { id: "great", label: "Great", members: ["great"], icon: "great", textClass: RATING_META.great.textClass, alwaysVisible: true },
+    { id: "tricky", label: "Tricky", members: ["tricky"], icon: "tricky", textClass: RATING_META.tricky.textClass, alwaysVisible: true },
     { id: "brilliant", label: "Brilliant", members: ["genius", "tacticalBrilliant", "terminalBrilliant"], icon: "genius", textClass: RATING_META.genius.textClass, alwaysVisible: true },
     { id: "genius", label: "Genius", members: ["genius"], icon: "genius", textClass: RATING_META.genius.textClass, alwaysVisible: false, parent: "brilliant" },
     { id: "tacticalBrilliant", label: "Tactical Brilliant", members: ["tacticalBrilliant"], icon: "tacticalBrilliant", textClass: RATING_META.tacticalBrilliant.textClass, alwaysVisible: false, parent: "brilliant" },

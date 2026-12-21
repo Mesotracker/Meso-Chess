@@ -52,7 +52,7 @@ export default function KeyMoments(props: {
                     ))}
                 </ul>
             ) : (
-                <p className="bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 text-xs text-foregroundGrey">No mistakes, blunders, critical moves, great moves or brilliants in this game.</p>
+                <p className="bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 text-xs text-foregroundGrey">No mistakes, blunders, critical moves, great moves, tricky moves or brilliants in this game.</p>
             )}
         </div>
     )
