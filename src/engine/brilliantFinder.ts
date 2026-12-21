@@ -10,7 +10,7 @@ import type { move as EngineMove, openings } from "./stockfish"
 // catching the tactics that create great moves and brilliants.
 export const BRILLIANT_FINDER_DEPTH = 8
 
-const BRILLIANT_CACHE_VERSION = 5
+const BRILLIANT_CACHE_VERSION = 6
 
 function brilliantCacheKey(url: string, depth: number) {
     return `brilliants:v${BRILLIANT_CACHE_VERSION}:${depth}:${url}`

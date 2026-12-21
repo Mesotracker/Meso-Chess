@@ -29,7 +29,7 @@ export interface Puzzle {
     timeClass: string,
 }
 
-const PUZZLE_CACHE_VERSION = 5
+const PUZZLE_CACHE_VERSION = 6
 
 function puzzleCacheKey(url: string, depth: number) {
     return `puzzles:v${PUZZLE_CACHE_VERSION}:${depth}:${url}`

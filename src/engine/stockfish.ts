@@ -338,10 +338,11 @@ export function getEngineSettings(): EngineSettings {
 // core without needing special response headers.
 export function createEngineWorker(allowThreads: boolean) {
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ""
-    let file = "stockfish-asm.js"
-
-    if (allowThreads && wasmThreadsSupported()) file = "stockfish.js"
-    else if (wasmSupported()) file = "stockfish-single.js"
+    // Stockfish 19 lite builds: the multi-threaded engine when the browser
+    // allows shared memory, otherwise the single-threaded engine.
+    const file = allowThreads && wasmThreadsSupported()
+        ? "stockfish-19-lite.js"
+        : "stockfish-19-lite-single.js"
 
     return new window.Worker(`${basePath}/engine/${file}`)
 }
@@ -940,7 +941,7 @@ interface CachedSearch {
 
 // Positions repeat inside a game, in the opening and across games. The memory
 // cache answers at once and IndexedDB keeps the results across reloads.
-const POSITION_CACHE_VERSION = 1
+const POSITION_CACHE_VERSION = 2
 
 function positionCacheKey(fen: string, nodes: number) {
     return `position-search:v${POSITION_CACHE_VERSION}:${nodes}:${fen}`
