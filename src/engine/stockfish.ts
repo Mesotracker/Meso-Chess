@@ -331,13 +331,13 @@ export function reportBookNodeBudgetForDepth(depth: number) {
 // A report search is very small, so a claimed brilliant is checked again with
 // a larger budget before it is kept. This keeps shallow sacrifice blunders
 // out of the brilliant count without slowing down normal moves.
-const REPORT_VERIFY_NODES_AT_DEPTH_8 = 5000
+const REPORT_VERIFY_NODES_AT_DEPTH_8 = 15_000
 
 export function reportVerifyNodeBudgetForDepth(depth: number) {
     const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
     const budget = REPORT_VERIFY_NODES_AT_DEPTH_8 * Math.pow(2, (safeDepth - 8) / 3)
 
-    return Math.max(3000, Math.round(budget / 500) * 500)
+    return Math.max(5000, Math.round(budget / 500) * 500)
 }
 
 async function setHashValue(stockfish: Worker, hash: number) {
@@ -531,14 +531,19 @@ function materialBalance(fen: string, color: Color) {
     }
 }
 
-// A brilliant sacrifice must be close to the engine's best move and keep the
-// position at least equal. It also must not come from a position that is
-// already winning. These limits are tighter than the old "good move and not
-// worse than -1" test, which inflated brilliant counts in reports.
-const BRILLIANT_MAX_LOSS = 0.2
-const BRILLIANT_MIN_EVAL = -0.25
+// A brilliant is a good piece sacrifice, like Chess.com: it must be the best
+// or nearly best move, must not leave the player in a bad position, and must
+// not come from a position that is already winning. Chess.com does not ask
+// for an immediate tactic after the sacrifice, so quiet sacrifices count too.
+const BRILLIANT_MAX_LOSS = 0.4
+const BRILLIANT_MIN_EVAL = -0.5
 const BRILLIANT_MAX_EVAL_BEFORE = 5
 const BRILLIANT_MAX_MATERIAL_BEFORE = 5
+// Report scans use a 600-node search, which is too small to know the best
+// move. A sacrifice only needs to pass these wider limits to get a second
+// check with the larger verification search.
+const BRILLIANT_CANDIDATE_MIN_EVAL = -1
+const BRILLIANT_CANDIDATE_MAX_EVAL_BEFORE = 6
 
 function isBrilliantRating(rating: moveRating) {
     return rating === 'genius' || rating === 'tacticalBrilliant' || rating === 'terminalBrilliant'
@@ -566,14 +571,6 @@ function brilliantScoreForMover(score: string[], sideToMove: Color, mover: Color
     if (!Number.isFinite(pawns)) return 0
 
     return sideToMove === mover ? pawns : -pawns
-}
-
-function givesCheck(fen: string) {
-    try {
-        return new Chess(fen).isCheck()
-    } catch {
-        return false
-    }
 }
 
 function getMoveRating(staticEval: string[], previousStaticEvals: string[][], isBest: boolean, fen: string, color: Color, sacrifice: boolean | null, previousSacrice: boolean, openings: openings, chessMove: Move, lite = false): { comment: string, moveRating: moveRating } {
@@ -721,9 +718,9 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], is
     }
 
     // brilliant - a sound piece sacrifice that is the best or nearly the best
-    // move, keeps the position at least equal, and comes from a position that
-    // is not already winning. It needs a concrete follow-up (a check or a
-    // tactic), so a quiet move that only hangs a piece is not brilliant.
+    // move, keeps the position from getting bad, and comes from a position
+    // that is not already winning. Quiet sacrifices count, as they do on
+    // Chess.com.
     const notMate = staticEval[0] !== 'mate' && previousStaticEvals[0][0] !== 'mate'
     const soundSacrifice =
         notMate
@@ -735,20 +732,13 @@ function getMoveRating(staticEval: string[], previousStaticEvals: string[][], is
 
     if (soundSacrifice) {
         const motifs = getTacticalMotifs(chessMove)
-        const hasFollowUp = motifs.forks.length > 0
-            || motifs.discovered.length > 0
-            || motifs.pins.length > 0
-            || motifs.skewers.length > 0
-            || givesCheck(chessMove.after)
 
-        if (hasFollowUp) {
-            if (motifs.forks.length >= 2) return { moveRating: 'tacticalBrilliant', comment: COMMENTS.tacticalBrilliant[commentNumber] }
+        if (motifs.forks.length >= 2) return { moveRating: 'tacticalBrilliant', comment: COMMENTS.tacticalBrilliant[commentNumber] }
 
-            const extra = describeExtra(motifs)
-            if (extra) return { moveRating: 'genius', comment: `You found a sound sacrifice. ${extra}` }
+        const extra = describeExtra(motifs)
+        if (extra) return { moveRating: 'genius', comment: `You found a sound sacrifice. ${extra}` }
 
-            return { moveRating: 'genius', comment: COMMENTS.genius[commentNumber] }
-        }
+        return { moveRating: 'genius', comment: COMMENTS.genius[commentNumber] }
     }
 
     // great - the move punished the opponent's mistake and changed the course
@@ -1629,14 +1619,35 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             moves.push(entry)
             onMove?.(entry, moves.length - 1, totalMoves + 1)
 
-            if (lite && entry.moveRating && isBrilliantRating(entry.moveRating)) {
-                brilliantCandidates.push({
-                    index: moves.length - 1,
-                    move: rawMove,
-                    isBest: isBestBySquares(rawMove, previousBestMove),
-                    previousStaticEvals: previousStaticEvals.slice(0, 4),
-                    previousSacrifice,
-                })
+            if (lite) {
+                const shallowBrilliant = Boolean(entry.moveRating && isBrilliantRating(entry.moveRating))
+                const afterScore = brilliantScoreForMover(search?.staticEval ?? [], invertColor(rawMove.color), rawMove.color)
+                const beforeEval = previousStaticEvals[0] ?? []
+                const beforeScore = brilliantScoreForMover(beforeEval, rawMove.color, rawMove.color)
+                const beforeNotWinning = beforeEval[0] === 'mate' || beforeScore < BRILLIANT_CANDIDATE_MAX_EVAL_BEFORE
+                // The light search often picks the wrong best move, so a sound
+                // sacrifice can miss the brilliant limits there. Send every
+                // plausible sacrifice to the larger verification search and
+                // let the stronger evaluation and best move decide.
+                const possibleSacrifice = !shallowBrilliant
+                    && entry.moveRating !== 'book'
+                    && entry.moveRating !== 'forced'
+                    && !slots[index].terminal
+                    && !rawMove.promotion
+                    && afterScore >= BRILLIANT_CANDIDATE_MIN_EVAL
+                    && beforeNotWinning
+                    && materialBalance(rawMove.before, rawMove.color) < BRILLIANT_MAX_MATERIAL_BEFORE
+                    && isSacrifice(rawMove)
+
+                if (shallowBrilliant || possibleSacrifice) {
+                    brilliantCandidates.push({
+                        index: moves.length - 1,
+                        move: rawMove,
+                        isBest: isBestBySquares(rawMove, previousBestMove),
+                        previousStaticEvals: previousStaticEvals.slice(0, 4),
+                        previousSacrifice,
+                    })
+                }
             }
 
             previousStaticEvals = entry.previousStaticEvals ?? previousStaticEvals
@@ -1653,8 +1664,9 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         if (failure) throw failure
         if (signal.aborted) throw new Error('canceled')
 
-        // Report scans use a very small node budget. Check every claimed
-        // brilliant again with a larger search before it enters the report.
+        // Report scans use a very small node budget. Check every plausible
+        // sacrifice and claimed brilliant again with a larger search before
+        // it enters the report.
         if (lite && brilliantCandidates.length) {
             const verifyNodes = reportVerifyNodeBudgetForDepth(depth)
 
@@ -1697,7 +1709,13 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                         lite,
                     )
                     const verifiedMove = moves[candidate.index]
-                    if (verifiedMove) verifiedMove.moveRating = checked.moveRating
+                    if (verifiedMove) {
+                        const nowBrilliant = isBrilliantRating(checked.moveRating)
+                        const wasBrilliant = Boolean(verifiedMove.moveRating && isBrilliantRating(verifiedMove.moveRating))
+                        // Only brilliant labels change here. Other moves keep
+                        // the rating from the normal scan.
+                        if (nowBrilliant || wasBrilliant) verifiedMove.moveRating = checked.moveRating
+                    }
                 }
             }
         }
