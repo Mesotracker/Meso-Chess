@@ -44,6 +44,15 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
         return { color: isImportantMove(i, rating, previousRating, lastBookMove), move: entry }
     }), [moves, lastBookMove])
 
+    // The curve only depends on the moves and the chart size, not on the
+    // selected or hovered move, so jumping between moves does not rebuild it.
+    const chartPoints = useMemo(() => moves.map((entry, index) => {
+        const xRelation = getMoveX(index, totalMoves)
+        const yRelation = 1 - getMoveY(entry, index)
+
+        return { x: size.width * xRelation, y: size.height * yRelation }
+    }), [moves, totalMoves, size])
+
     const hoveredMoveX = hoveredMove === null ? NaN : getMoveX(hoveredMove, totalMoves) * size.width
     const moveNumberX = getMoveX(moveNumber, totalMoves) * size.width
 
@@ -167,16 +176,7 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
             >
                 {hasChartPath ? (
                     <path fill="#ffffff"
-                        d={`M 0 ${size.height * 0.5} ${moves.map((entry, index) => {
-                            const xRelation = getMoveX(index, totalMoves)
-                            const yRelation = 1 - getMoveY(entry, index)
-
-                            const x = size.width * xRelation
-                            const y = size.height * yRelation
-
-                            return `L ${x} ${y}`
-                        }).join(" ")
-                            } L ${size.width} ${size.height} L 0 ${size.height}`}
+                        d={`M 0 ${size.height * 0.5} ${chartPoints.map(point => `L ${point.x} ${point.y}`).join(" ")} L ${size.width} ${size.height} L 0 ${size.height}`}
                     />
                 ) : ''}
                 <line x1={0} y1={size.height / 2} x2={size.width} y2={size.height / 2} className="stroke-foregroundGrey opacity-75 stroke-2" />
@@ -185,15 +185,10 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
                 { importantMoves.map((entry, i) => {
                     if (!(entry.color || (i === moveNumber && moveNumber))) return
 
-                    const xRelation = getMoveX(i, totalMoves)
-                    const yRelation = 1 - getMoveY(entry.move, i)
+                    const point = chartPoints[i]
+                    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return
 
-                    const x = size.width * xRelation
-                    const y = size.height * yRelation
-
-                    if (!Number.isFinite(x) || !Number.isFinite(y)) return
-
-                    return <circle key={i} style={{fill: `var(--${entry.color ?? strokeColor})`}} cx={x} cy={y} r={5} />
+                    return <circle key={i} style={{fill: `var(--${entry.color ?? strokeColor})`}} cx={point.x} cy={point.y} r={5} />
                 }) }
             </svg>
             <div className="flex flex-row justify-between gap-2 text-[11px] text-foregroundGrey" style={{ width: size.width }}>

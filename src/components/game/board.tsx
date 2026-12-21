@@ -1,5 +1,5 @@
 import { deformatSquare, formatSquare, moveRating, position, result, square } from "@/engine/stockfish";
-import { RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BISHOP, BLACK, Chess, Color, KING, KNIGHT, PAWN, PieceSymbol, QUEEN, ROOK, Square, WHITE } from "chess.js";
 import { Howl } from "howler";
 import { ConfigContext } from "@/context/config";
@@ -39,15 +39,6 @@ const HIGHLIGHT_COLORS = {
     genius: "var(--highlightBrilliant)",
     tacticalBrilliant: "var(--highlightTacticalBrilliant)",
     terminalBrilliant: "var(--highlightTerminalBrilliant)",
-}
-
-const PIECES_VALUES = {
-    p: 1,
-    n: 3,
-    b: 3,
-    r: 5,
-    q: 9,
-    k: 0,
 }
 
 const moveSelfSound = new Howl({
@@ -293,8 +284,12 @@ function Coronation(props: { white: boolean, column: number, coroningWhite: bool
     )
 }
 
-function Piece(props: { squareSize: number, pieceRef: RefObject<HTMLDivElement>, castleRookRef: RefObject<HTMLDivElement>, moved: boolean, isCastleRook: boolean, pieceColor: Color, pieceSymbol: PieceSymbol, drag: drag, setDrag: (dragging: drag) => void, id: string, boardRef: RefObject<HTMLDivElement>, setPlaying: (playing: boolean) => void, isCoronating: boolean }) {
-    const { boardRef, pieceRef, castleRookRef, moved, isCastleRook, pieceColor, pieceSymbol, drag, setDrag, id, squareSize, setPlaying, isCoronating } = props
+const PIECE_DATASET = { dontcleandrag: true }
+
+// Pieces are memoised so moving through a game only redraws the piece that
+// changed, not all thirty-two SVG pieces on the board.
+const Piece = memo(function Piece(props: { squareSize: number, pieceRef: RefObject<HTMLDivElement>, castleRookRef: RefObject<HTMLDivElement>, moved: boolean, isCastleRook: boolean, pieceColor: Color, pieceSymbol: PieceSymbol, selected: boolean, dragging: boolean, setDrag: (dragging: drag) => void, id: string, boardRef: RefObject<HTMLDivElement>, setPlaying: (playing: boolean) => void, isCoronating: boolean }) {
+    const { boardRef, pieceRef, castleRookRef, moved, isCastleRook, pieceColor, pieceSymbol, selected, dragging, setDrag, id, squareSize, setPlaying, isCoronating } = props
 
     const [movement, setMovement] = useState({ x: 0, y: 0 })
     const wasSelectedRef = useRef(false)
@@ -304,7 +299,7 @@ function Piece(props: { squareSize: number, pieceRef: RefObject<HTMLDivElement>,
     function handlePieceDragStart(e: React.MouseEvent) {
         if (e.button !== 0) return
 
-        wasSelectedRef.current = drag.id === id
+        wasSelectedRef.current = selected
 
         const element = e.currentTarget
         const elemenRect = element.getBoundingClientRect()
@@ -400,14 +395,14 @@ function Piece(props: { squareSize: number, pieceRef: RefObject<HTMLDivElement>,
             onMouseDown={handlePieceDragStart}
             ref={moved ? pieceRef : (isCastleRook ? castleRookRef : null)}
             className="w-full relative h-full z-[20] cursor-grab"
-            style={{ top: movement.y || '', left: movement.x || '', zIndex: drag.is && drag.id === id ? 100 : '' }}
+            style={{ top: movement.y || '', left: movement.x || '', zIndex: dragging ? 100 : '' }}
         >
-            <PieceSVG className="*:pointer-events-none" dataset={{"dontcleandrag": true}} piece={pieceSymbol} color={pieceColor} size={squareSize} />
+            <PieceSVG className="*:pointer-events-none" dataset={PIECE_DATASET} piece={pieceSymbol} color={pieceColor} size={squareSize} />
         </div>
     )
-}
+})
 
-export default function Board(props: { cleanArrows: () => void, sacrifice?: boolean, previousStaticEvals?: string[][], boardSize: number, fen: string, nextFen: string, move?: square[], nextMove?: square[], bestMove?: square[], bestMoveSan?: string, previousBestMove?: square[], moveRating?: moveRating, forward: boolean, white: boolean, animation: boolean, gameEnded: boolean, capture?: PieceSymbol, nextCapture?: PieceSymbol, castle?: 'k' | 'q', nextCastle?: 'k' | 'q', setAnimation: (animation: boolean) => void, result: result, arrows: arrow[], pushArrow: (arrow: arrow) => void, analyzeMove: (previousFen: string, movement: { from: string, to: string, promotion?: PieceSymbol }, previousSacrifice: boolean, previousStaticEvals: string[][], animation: boolean, previousBestMoveSan?: string) => void, analyzingMove: boolean, setMaterialAdvantage: (materialAdvantage: number) => void, drag: drag, setDrag: (dragging: drag) => void, setPlaying: (playing: boolean) => void }) {
+export default function Board(props: { cleanArrows: () => void, sacrifice?: boolean, previousStaticEvals?: string[][], boardSize: number, fen: string, nextFen: string, move?: square[], nextMove?: square[], bestMove?: square[], bestMoveSan?: string, previousBestMove?: square[], moveRating?: moveRating, forward: boolean, white: boolean, animation: boolean, gameEnded: boolean, capture?: PieceSymbol, nextCapture?: PieceSymbol, castle?: 'k' | 'q', nextCastle?: 'k' | 'q', setAnimation: (animation: boolean) => void, result: result, arrows: arrow[], pushArrow: (arrow: arrow) => void, analyzeMove: (previousFen: string, movement: { from: string, to: string, promotion?: PieceSymbol }, previousSacrifice: boolean, previousStaticEvals: string[][], animation: boolean, previousBestMoveSan?: string) => void, analyzingMove: boolean, drag: drag, setDrag: (dragging: drag) => void, setPlaying: (playing: boolean) => void }) {
     const [hoverDrag, setHoverDrag] = useState('')
     const [coronation, setCoronation] = useState<coronation>({ choosing: false, movement: [] })
 
@@ -429,7 +424,7 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
 
     const currentArrowRef = useRef<square[]>([])
 
-    const { drag, bestMoveSan, setDrag, pushArrow, cleanArrows, setMaterialAdvantage, setPlaying, analyzingMove, arrows, previousStaticEvals, sacrifice, boardSize, bestMove, previousBestMove, moveRating, forward, white, animation, gameEnded, capture, nextCapture, castle, nextCastle, setAnimation, result, analyzeMove } = props
+    const { drag, bestMoveSan, setDrag, pushArrow, cleanArrows, setPlaying, analyzingMove, arrows, previousStaticEvals, sacrifice, boardSize, bestMove, previousBestMove, moveRating, forward, white, animation, gameEnded, capture, nextCapture, castle, nextCastle, setAnimation, result, analyzeMove } = props
     const fen = props.fen
     const nextFen = props.nextFen
     const move = props.move ?? []
@@ -459,12 +454,6 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
     const highlightColor = highlightByRating ? filteredHighlightStyle[moveRating as keyof typeof filteredHighlightStyle]?.color || boardThemes[boardTheme].highlight : boardThemes[boardTheme].highlight
     const highlightRating = filteredHighlightStyle[moveRating as keyof typeof filteredHighlightStyle]?.rating
 
-    const soundChessInstance = forward ? chess : new Chess(nextFen || undefined)
-    const soundCaptureInstance = forward ? capture : nextCapture
-    const soundCastleInstance = forward ? castle : nextCastle
-
-    const selfTurn = !(soundChessInstance.turn() === 'w' ? white : !white)
-
     useEffect(() => {
         if (drag.is) return
         if (!drag.id) return
@@ -484,6 +473,11 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
     useEffect(() => {
         if (!props.fen) return
         if (!boardSounds) return
+
+        const soundChessInstance = forward ? chess : new Chess(nextFen || undefined)
+        const soundCaptureInstance = forward ? capture : nextCapture
+        const soundCastleInstance = forward ? castle : nextCastle
+        const selfTurn = !(soundChessInstance.turn() === 'w' ? white : !white)
 
         if (soundCastleInstance) {
             castleSound.play()
@@ -511,9 +505,6 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
         if (pieceRef.current) animateMove(pieceRef.current, forward ? move : nextMove, 60, forward, white, squareSize)
         if (castleRookRef.current) animateMove(castleRookRef.current, castleRookMove, 50, forward, white, squareSize)
     }, [move, animation])
-
-    let newMaterialAdvantage = 0
-    useEffect(() => setMaterialAdvantage(newMaterialAdvantage), [fen])
 
     function startArrow(x: number, y: number) {
         const rowNumber = Math.floor(y / squareSize)
@@ -749,7 +740,8 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
                                 piece = <Piece
                                     setPlaying={setPlaying}
                                     squareSize={squareSize}
-                                    drag={drag}
+                                    selected={drag.id === squareId}
+                                    dragging={drag.is && drag.id === squareId}
                                     setDrag={setDrag}
                                     id={squareId}
                                     pieceRef={pieceRef}
@@ -773,14 +765,6 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
                             ) : null
 
                             squares.push(<div data-square={squareId} key={squareId} style={{ height: squareSize + 'px', width: squareSize + 'px', fontSize: guideSize, backgroundColor: bgColor }} className={`font-bold relative ${rounded}`}>{squareNumGuide}{squareLetterGuide}{piece}{highlighted}{resultIcon ? null : highlightedIcon}{resultIcon}{hoverDragSquare}{legalMove}</div>)
-
-                            if (square) {
-                                if (square?.color === WHITE) {
-                                    newMaterialAdvantage += PIECES_VALUES[square.type as keyof typeof PIECES_VALUES]
-                                } else {
-                                    newMaterialAdvantage -= PIECES_VALUES[square.type as keyof typeof PIECES_VALUES]
-                                }
-                            }
 
                             if (white) columnNumber++
                             else columnNumber--

@@ -59,7 +59,7 @@ export interface ReviewFactsInput {
     openingName?: string | null,
 }
 
-export const GAME_REVIEW_VERSION = 6
+export const GAME_REVIEW_VERSION = 8
 export const RECENT_REVIEWS_EVENT = "meso:recent-reviews"
 export const REVIEW_DEPTHS = [
     { label: "Quick", depth: 12 },

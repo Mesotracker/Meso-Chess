@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { moveRating } from "@/engine/stockfish"
 import { accuracyPhases, accuracyToElo, accuracyToPhaseElo, avg, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, OPPONENT_RATING_MARGIN, PRIOR_RATING, ratingEventCounts, accuracyPhaseId, phaseEventCounts } from "@/engine/accuracy"
 import RatingBox from "./ratingBox"
@@ -25,7 +26,7 @@ const PHASES: { id: accuracyPhaseId, label: string }[] = [
     { id: "endgame", label: "Endgame" },
 ]
 
-export default function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases, phaseEvents: phaseEventCounts, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
+function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases, phaseEvents: phaseEventCounts, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
     const { accuracy, accuracyPhases, phaseEvents, rated, reducedSummary, events, opponentRatings } = props
 
     function estimatedRating(value: number, count: number, ratingEvents: ratingEventCounts, opponentRating: number | null) {
@@ -82,3 +83,5 @@ export default function GameRating(props: { reducedSummary: boolean, accuracy: {
         </div>
     )
 }
+
+export default memo(GameRating)

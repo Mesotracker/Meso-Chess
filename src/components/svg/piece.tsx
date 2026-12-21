@@ -1,5 +1,6 @@
 "use client"
 
+import { memo } from "react"
 import { BISHOP, Color, KING, KNIGHT, PAWN, PieceSymbol, QUEEN, ROOK, WHITE } from "chess.js"
 
 function Pawn({ color, size }: { color: Color, size: number } ) {
@@ -581,7 +582,7 @@ export function getPropsDataset(dataset: Dataset) {
     return Object.fromEntries(propsDatasetEntries) as Dataset
 }
 
-export default function PieceSVG({ piece, color, size, dataset, className, style, draggable, title }: { piece: PieceSymbol, color: Color, size: number, dataset?: Dataset, className?: string, style?: React.CSSProperties, draggable?: boolean, title?: string }) {
+function PieceSVG({ piece, color, size, dataset, className, style, draggable, title }: { piece: PieceSymbol, color: Color, size: number, dataset?: Dataset, className?: string, style?: React.CSSProperties, draggable?: boolean, title?: string }) {
     const propsDataset = getPropsDataset(dataset ?? {})
     const pieceProps = {color, size}
 
@@ -606,3 +607,5 @@ export default function PieceSVG({ piece, color, size, dataset, className, style
         </div>
     )
 }
+
+export default memo(PieceSVG)

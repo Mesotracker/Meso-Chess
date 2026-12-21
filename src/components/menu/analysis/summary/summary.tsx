@@ -38,7 +38,7 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
     const accuracyModel = useMemo(() => getAccuracyModel(moves), [moves])
     const whiteRating = parsePlayerRating(players[0]?.elo)
     const blackRating = parsePlayerRating(players[1]?.elo)
-    const opponentRatings = { w: blackRating, b: whiteRating }
+    const opponentRatings = useMemo(() => ({ w: blackRating, b: whiteRating }), [blackRating, whiteRating])
 
     const facts = useMemo(() => buildReviewFacts({ moves, players, result, openingName }), [moves, players, result, openingName])
     const keyMoments = useMemo(() => getKeyMoments(moves), [moves])

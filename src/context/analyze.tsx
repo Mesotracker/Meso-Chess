@@ -67,7 +67,6 @@ export const AnalyzeContext = createContext<{
     white: [boolean, Dispatch<SetStateAction<boolean>>],
     playing: [boolean, Dispatch<SetStateAction<boolean>>],
     time: [number, Dispatch<SetStateAction<number>>],
-    materialAdvantage: [number, Dispatch<SetStateAction<number>>],
     result: [result, Dispatch<SetStateAction<result>>],
     progress: [number, Dispatch<SetStateAction<number>>],
     analysisStep: [AnalysisStep, Dispatch<SetStateAction<AnalysisStep>>],
@@ -94,7 +93,6 @@ export const AnalyzeContext = createContext<{
     white: [true, () => { }],
     playing: [false, () => { }],
     time: [0, () => { }],
-    materialAdvantage: [0, () => { }],
     result: ['', () => { }],
     progress: [0, () => { }],
     analysisStep: [EMPTY_STEP, () => { }],
@@ -123,7 +121,6 @@ export default function AnalyzeContextProvider(props: { children: React.ReactNod
     const [white, setWhite] = useState(true)
     const [playing, setPlaying] = useState(false)
     const [time, setTime] = useState(0)
-    const [materialAdvantage, setMaterialAdvantage] = useState(0)
     const [result, setResult] = useState<result>('')
     const [progress, setProgress] = useState(0)
     const [analysisStep, setAnalysisStep] = useState<AnalysisStep>(EMPTY_STEP)
@@ -251,7 +248,7 @@ export default function AnalyzeContextProvider(props: { children: React.ReactNod
     }
 
     return (
-        <AnalyzeContext.Provider value={{ data: [data, setData], pageState: [pageState, setPageState], game: [game, setGame], players: [players, setPlayers], moveNumber: [moveNumber, setMoveNumber], forward: [forward, setForward], white: [white, setWhite], animation: [animation, setAnimation], playing: [playing, setPlaying], time: [time, setTime], materialAdvantage: [materialAdvantage, setMaterialAdvantage], result: [result, setResult], progress: [progress, setProgress], analysisStep: [analysisStep, setAnalysisStep], tab: [tab, setTab], analyzeController: [analyzeController, setAnalyzeController], customLine: [customLine, setCustomLine], returnedToNormalGame: [returnedToNormalGame, setReturnedToNormalGame], analyzingMove: [analyzingMove, setAnalyzingMove], sandbox: [sandbox, setSandbox], suggesting: [suggesting, setSuggesting], sandboxActions: sandboxActionsRef, openingName: [openingName, setOpeningName], retryMoment: [retryMoment, setRetryMoment], depth: [depth, setDepth], gameController }}>
+        <AnalyzeContext.Provider value={{ data: [data, setData], pageState: [pageState, setPageState], game: [game, setGame], players: [players, setPlayers], moveNumber: [moveNumber, setMoveNumber], forward: [forward, setForward], white: [white, setWhite], animation: [animation, setAnimation], playing: [playing, setPlaying], time: [time, setTime], result: [result, setResult], progress: [progress, setProgress], analysisStep: [analysisStep, setAnalysisStep], tab: [tab, setTab], analyzeController: [analyzeController, setAnalyzeController], customLine: [customLine, setCustomLine], returnedToNormalGame: [returnedToNormalGame, setReturnedToNormalGame], analyzingMove: [analyzingMove, setAnalyzingMove], sandbox: [sandbox, setSandbox], suggesting: [suggesting, setSuggesting], sandboxActions: sandboxActionsRef, openingName: [openingName, setOpeningName], retryMoment: [retryMoment, setRetryMoment], depth: [depth, setDepth], gameController }}>
             {props.children}
         </AnalyzeContext.Provider>
     )

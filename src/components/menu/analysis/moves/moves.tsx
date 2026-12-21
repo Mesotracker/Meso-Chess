@@ -7,11 +7,14 @@ import { WHITE } from "chess.js"
 import GameChart from "../gameChart"
 import RatingSVG from "@/components/svg/rating"
 import { RATING_META, RATING_ORDER } from "@/engine/ratings"
+import { maxVertical } from "../../../../../tailwind.config"
 
 export const RATING_TEXT_COLORS = RATING_ORDER.reduce((colors, rating) => {
     colors[rating] = RATING_META[rating].textClass
     return colors
 }, {} as Record<moveRating, string>)
+
+const IMPORTANT_RATINGS: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'tricky', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
 
 function getRating(moveNumber: number, rating: moveRating | undefined, prevRating: moveRating | undefined, nextRating: moveRating | undefined, lastBookMove: number): { rating: moveRating, textClass: string } | undefined {
     if (!rating) return
@@ -20,9 +23,7 @@ function getRating(moveNumber: number, rating: moveRating | undefined, prevRatin
 
     if (rating === 'best' && prevRating === 'basic') return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
-    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'tricky', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
-
-    if (importantRatings.includes(rating)) return { rating, textClass: RATING_TEXT_COLORS[rating] }
+    if (IMPORTANT_RATINGS.includes(rating)) return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
     return
 }
@@ -59,14 +60,14 @@ export default function Moves(props: { moves: move[], overallGameComment: string
         setMoveNumber(target)
     }
 
-    function getTurns() {
+    const turns = useMemo(() => {
         const realMoves = moves.slice(1)
 
-        const turns: [number, string | undefined, string | undefined][] = []
+        const nextTurns: [number, string | undefined, string | undefined][] = []
         let i = 0
 
         if (firstMoveBlack) {
-            turns.push([1, undefined, realMoves[0].san ?? ''])
+            nextTurns.push([1, undefined, realMoves[0].san ?? ''])
             i += 1
         }
 
@@ -75,14 +76,14 @@ export default function Moves(props: { moves: move[], overallGameComment: string
             const turnNumber = Math.ceil((i + 2) / 2)
 
             if (turn[1]) {
-                turns.push([turnNumber, turn[0].san ?? '', turn[1].san ?? ''])
+                nextTurns.push([turnNumber, turn[0].san ?? '', turn[1].san ?? ''])
             } else {
-                turns.push([turnNumber, turn[0].san ?? '', undefined])
+                nextTurns.push([turnNumber, turn[0].san ?? '', undefined])
             }
         }
 
-        return turns
-    }
+        return nextTurns
+    }, [moves, firstMoveBlack])
 
     function scrollToCurrentMove() {
         if (!moveListRef.current) return
@@ -107,15 +108,23 @@ export default function Moves(props: { moves: move[], overallGameComment: string
     function resizeMoves() {
         if (!componentRef.current || !commentsRef.current || !moveListRef.current || !gameChartRef.current) return
 
+        // On narrow screens the menu has no fixed height, so the whole menu
+        // scrolls and the move list can grow with its content.
+        if (window.innerWidth < maxVertical) {
+            setMovesHeight(0)
+            moveListRef.current.style.height = ''
+            return
+        }
+
         const totalHeight = componentRef.current.offsetHeight
 
         const commentsHeight = commentsRef.current.offsetHeight
         const gameChartHeight = gameChartRef.current.offsetHeight
 
-        const newMovesHeight = totalHeight - (commentsHeight + gameChartHeight)
+        const newMovesHeight = Math.max(120, totalHeight - (commentsHeight + gameChartHeight))
 
-        setMovesHeight(newMovesHeight)
-        moveListRef.current.style.height = newMovesHeight ? `${newMovesHeight}px` : '100%'
+        setMovesHeight(previous => previous === newMovesHeight ? previous : newMovesHeight)
+        moveListRef.current.style.height = `${newMovesHeight}px`
     }
 
     useEffect(() => {
@@ -123,12 +132,17 @@ export default function Moves(props: { moves: move[], overallGameComment: string
 
         window.addEventListener('resize', resizeMoves)
 
-        return () => window.removeEventListener('resize', resizeMoves)
-    }, [])
+        // The comment card changes height when the shown move changes. Watch
+        // the layout instead of measuring it again on every move.
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resizeMoves()) : null
+        const elements = [componentRef.current, commentsRef.current, gameChartRef.current]
+        if (observer) elements.forEach(element => { if (element) observer.observe(element) })
 
-    useEffect(() => {
-        resizeMoves()
-    }, [moveNumber, keyMoments.length, customLine.moveNumber])
+        return () => {
+            window.removeEventListener('resize', resizeMoves)
+            observer?.disconnect()
+        }
+    }, [])
 
     function handleMoveClick(number: number) {
         setMoveNumber(number)
@@ -152,7 +166,7 @@ export default function Moves(props: { moves: move[], overallGameComment: string
     const previousMove = moveNumber > 0 ? moves[moveNumber - 1] : undefined
 
     return (
-        <div ref={componentRef} className="flex flex-col gap-3 items-center h-full">
+        <div ref={componentRef} className="flex flex-col gap-3 items-center vertical:h-full">
             <div ref={commentsRef} className="w-full flex flex-col items-center gap-1.5">
                 {showKeyMomentNav && customLine.moveNumber < 0 && keyMoments.length > 0 ? (
                     <div className="w-[85%] flex flex-row items-center justify-between gap-2 text-[11px] font-bold text-foregroundGrey">
@@ -196,8 +210,8 @@ export default function Moves(props: { moves: move[], overallGameComment: string
                     {previousMove?.bestMoveSan ? `Best move here: ${previousMove.bestMoveSan}` : "Best move here"}
                 </div>
             </div>
-            <ul style={{height: (movesHeight || '100%')}} ref={moveListRef} className="gap-y-1 overflow-y-auto overflow-x-hidden w-[85%] select-none flex flex-col">
-                {getTurns().map((turn, i) => (
+            <ul style={movesHeight ? { height: movesHeight } : undefined} ref={moveListRef} className="gap-y-1 overflow-y-auto overflow-x-hidden w-[85%] select-none flex flex-col shrink-0">
+                {turns.map((turn, i) => (
                     <li key={i} className="flex flex-row text-foregroundGrey items-center w-full">
                         <span className="font-bold w-[33px]">{turn[0]}.</span>
                         <div className="flex flex-row text-lg font-extrabold flex-grow">

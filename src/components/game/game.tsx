@@ -1,13 +1,13 @@
 "use client"
 
-import React, { useEffect, useState, useRef, useContext } from "react"
+import React, { useEffect, useMemo, useState, useRef, useContext } from "react"
 
 import Board, { drag, gameStartSound } from "./board"
 import Clock from "./clock"
 import Name from "./name"
 import Evaluation from "./evaluation"
 import { AnalyzeContext, CustomLine } from "@/context/analyze"
-import { createEngineWorker, createReviewPool, formatSquare, getCastle, getEngineSettings, invertColor, move, openings, parseMove, parsePGNWithPool, parsePosition, prepareStockfish, result, square } from "@/engine/stockfish"
+import { createEngineWorker, createReviewPool, formatSquare, getCastle, getEngineSettings, invertColor, materialForWhite, move, openings, parseMove, parsePGNWithPool, parsePosition, prepareStockfish, result, square } from "@/engine/stockfish"
 import type { ReviewWorkerPool } from "@/engine/stockfish"
 import { Chess, PieceSymbol, WHITE } from "chess.js"
 import { wasmSupported, wasmThreadsSupported } from "@/engine/wasmChecks"
@@ -78,7 +78,6 @@ function getCustomResult(move?: move): result {
 export default function Game() {
     const [boardSize, setBoardSize] = useState(750)
     const [gameHeight, setGameHeight] = useState(850)
-    const [captured, setCaptured] = useState<{ white: PieceSymbol[], black: PieceSymbol[] }>({ white: [], black: [] })
     const [arrows, setArrows] = useState<AllGameArrows>({0: []})
     const [gap, setGap] = useState(10)
     const [openings, setOpenings] = useState<openings>({ })
@@ -99,7 +98,6 @@ export default function Game() {
     const [animation, setAnimation] = analyzeContext.animation
     const [white, setWhite] = analyzeContext.white
     const [playing, setPlaying] = analyzeContext.playing
-    const [materialAdvantage] = analyzeContext.materialAdvantage
     const [result, setResult] = analyzeContext.result
     const setProgress = analyzeContext.progress[1]
     const [, setAnalysisStep] = analyzeContext.analysisStep
@@ -114,7 +112,6 @@ export default function Game() {
     const [suggesting, setSuggesting] = analyzeContext.suggesting
     const sandboxActions = analyzeContext.sandboxActions
     const [depth] = analyzeContext.depth
-    const setMaterialAdvantage = analyzeContext.materialAdvantage[1]
 
     const gameController = analyzeContext.gameController
 
@@ -140,6 +137,23 @@ export default function Game() {
 
     const { previousMove, move, nextMove } = getMoves(game, moveNumber, customLine, returnedToNormalGame)
     const shownResult = customLine.moveNumber < 0 ? result : getCustomResult(move)
+
+    // Captured pieces and material come straight from the shown position, so
+    // moving through the game needs no extra state update and render.
+    const captured = useMemo(() => {
+        const nextCaptured: { white: PieceSymbol[], black: PieceSymbol[] } = { white: [], black: [] }
+        for (let i = 0; i <= moveNumber && i < game.length; i++) {
+            const entry = game[i]
+            if (entry.capture) nextCaptured[entry.color === 'w' ? 'black' : 'white'].push(entry.capture)
+        }
+        for (let i = 0; i <= customLine.moveNumber; i++) {
+            const entry = customLine.moves[i]
+            if (entry?.capture) nextCaptured[entry.color === 'w' ? 'black' : 'white'].push(entry.capture)
+        }
+        return nextCaptured
+    }, [game, moveNumber, customLine.moveNumber, customLine.moves])
+
+    const materialAdvantage = useMemo(() => materialForWhite(move?.fen ?? ""), [move?.fen])
 
     useEffect(() => {
         analyzingMoveRef.current = analyzingMove
@@ -247,7 +261,9 @@ export default function Game() {
     }, [])
 
     useEffect(() => {
-        setAnimation(false)
+        // Do nothing when the animation flag is already off, so this effect
+        // does not add a second render for every move.
+        setAnimation(previous => previous ? false : previous)
     }, [moveNumber, customLine.moveNumber])
 
     useEffect(() => {
@@ -468,6 +484,8 @@ export default function Game() {
             pool = await createReviewPool(stockfish, getEngineSettings(), signal)
             if (signal.aborted) throw new Error('canceled')
 
+            let lastStepUpdate = 0
+
             const { metadata, moves } = await parsePGNWithPool(
                 pool.workers,
                 pgn,
@@ -477,7 +495,11 @@ export default function Game() {
                 signal,
                 (_entry, index, total) => {
                     const totalMoves = Math.max(0, total - 1)
-                    setAnalysisStep({ current: Math.min(index, totalMoves), total: totalMoves })
+                    const now = Date.now()
+                    if (index >= totalMoves || now - lastStepUpdate >= 100) {
+                        lastStepUpdate = now
+                        setAnalysisStep({ current: Math.min(index, totalMoves), total: totalMoves })
+                    }
                 }
             )
 
@@ -696,19 +718,6 @@ export default function Game() {
         return () => window.removeEventListener('resize', updateBoardSize)
     }, [])
 
-    useEffect(() => {
-        const newCaptured: typeof captured = { white: [], black: [] }
-        for (let i = 0; i <= moveNumber && i < game.length; i++) {
-            const move = game[i]
-            if (move.capture) newCaptured[move.color === 'w' ? 'black' : 'white'].push(move.capture)
-        }
-        for (let i = 0; i <= customLine.moveNumber; i++) {
-            const move = customLine.moves[i]
-            if (move.capture) newCaptured[move.color === 'w' ? 'black' : 'white'].push(move.capture)
-        }
-        setCaptured(newCaptured)
-    }, [moveNumber, customLine.moveNumber])
-
     function roundBoardSize(boardSize: number) {
         return Math.round(boardSize / 8) * 8
     }
@@ -913,7 +922,6 @@ export default function Game() {
                     analyzeMove={analyzeMove}
                     previousStaticEvals={move?.previousStaticEvals}
                     analyzingMove={analyzingMove || suggesting}
-                    setMaterialAdvantage={setMaterialAdvantage}
                     drag={drag}
                     setDrag={setDrag}
                     bestMoveSan={move?.bestMoveSan}

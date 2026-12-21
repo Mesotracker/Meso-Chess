@@ -1,9 +1,10 @@
+import { memo } from "react";
 import { players } from "@/context/analyze";
 import { accuracyToElo, getSkillLevel, MIN_RATED_MOVES, ratingEventCounts } from "@/engine/accuracy";
 import Profile from "../../../svg/profile";
 import RatingBox from "./ratingBox";
 
-export default function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number }, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
+function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number }, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
     const { players, accuracy, rated, events, opponentRatings } = props
 
     function displayAccuracy(value: number, count: number) {
@@ -66,3 +67,5 @@ export default function PlayersAccuracy(props: { reducedSummary: boolean, player
         </div>
     )
 }
+
+export default memo(PlayersAccuracy)

@@ -325,10 +325,13 @@ export interface EngineSettings {
 
 export function getEngineSettings(): EngineSettings {
     const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
-    // Many small threads make phones hot and can slow the search down.
-    // Two threads keep mobile smooth while a desktop can use more.
-    const threads = Math.max(1, Math.min(navigator.hardwareConcurrency ?? 1, isMobile ? 2 : 4))
-    const hash = Math.min(isMobile ? 64 : 256, Math.floor(getAproxMemory() / 8))
+    const cores = navigator.hardwareConcurrency ?? 1
+    // Leave one core for the page so the interface stays smooth while the
+    // engine searches. Many small threads also make phones hot and slow.
+    const threads = Math.max(1, Math.min(cores > 1 ? cores - 1 : 1, isMobile ? 2 : 3))
+    // Small node-limited searches do not need a big hash table. A smaller
+    // table starts faster and uses less memory on low-end devices.
+    const hash = Math.min(isMobile ? 32 : 64, Math.floor(getAproxMemory() / 8))
 
     return { threads, hash, isMobile }
 }
@@ -349,8 +352,9 @@ export function createEngineWorker(allowThreads: boolean) {
 
 // Chess.com runs Game Review with a fixed number of nodes (positions the
 // engine looks at) per move instead of a fixed depth. A node budget keeps the
-// time per position predictable, even in sharp positions.
-const NODES_AT_DEPTH_12 = 60_000
+// time per position predictable, even in sharp positions. The budget is kept
+// low so a whole game review finishes fast and the page stays responsive.
+const NODES_AT_DEPTH_12 = 30_000
 
 export function nodeBudgetForDepth(depth: number) {
     const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 12
@@ -565,7 +569,8 @@ function scoreForMover(score: string[], sideToMove: Color, mover: Color) {
     return sideToMove === mover ? pawns : -pawns
 }
 
-function materialBalance(fen: string, color: Color) {
+// White material minus black material from the pieces on the board.
+export function materialForWhite(fen: string) {
     try {
         const chess = new Chess(fen)
         let balance = 0
@@ -573,7 +578,7 @@ function materialBalance(fen: string, color: Color) {
         for (const row of chess.board()) {
             for (const piece of row) {
                 if (!piece || piece.type === 'k') continue
-                balance += piece.color === color ? PIECE_VALUES[piece.type] : -PIECE_VALUES[piece.type]
+                balance += piece.color === 'w' ? PIECE_VALUES[piece.type] : -PIECE_VALUES[piece.type]
             }
         }
 
@@ -583,19 +588,25 @@ function materialBalance(fen: string, color: Color) {
     }
 }
 
-// A brilliant is a good piece sacrifice, like Chess.com: it must be the best
-// or nearly best move, must not leave the player in a bad position, and must
-// not come from a position that is already winning. Chess.com does not ask
-// for an immediate tactic after the sacrifice, so quiet sacrifices count too.
-const BRILLIANT_MAX_LOSS = 0.4
-const BRILLIANT_MIN_EVAL = -0.5
-const BRILLIANT_MAX_EVAL_BEFORE = 5
-const BRILLIANT_MAX_MATERIAL_BEFORE = 5
+function materialBalance(fen: string, color: Color) {
+    const balance = materialForWhite(fen)
+    return color === 'w' ? balance : -balance
+}
+
+// A brilliant is a good piece sacrifice, like Chess.com: it must be close to
+// the best move, must not leave the player clearly worse, and must not come
+// from a position that is already winning. Chess.com does not ask for an
+// immediate tactic after the sacrifice, so quiet sacrifices count too. The
+// margins are wide so good practical sacrifices are not missed.
+const BRILLIANT_MAX_LOSS = 0.7
+const BRILLIANT_MIN_EVAL = -0.8
+const BRILLIANT_MAX_EVAL_BEFORE = 6
+const BRILLIANT_MAX_MATERIAL_BEFORE = 8
 // Report scans use a 600-node search, which is too small to know the best
 // move. A sacrifice only needs to pass these wider limits to get a second
 // check with the larger verification search.
-const BRILLIANT_CANDIDATE_MIN_EVAL = -1
-const BRILLIANT_CANDIDATE_MAX_EVAL_BEFORE = 6
+const BRILLIANT_CANDIDATE_MIN_EVAL = -1.5
+const BRILLIANT_CANDIDATE_MAX_EVAL_BEFORE = 7
 // A light report search can call a sound move a mistake, or miss the cost of
 // a real one. A move that loses this much or more is checked again with the
 // larger verification search.
@@ -982,14 +993,20 @@ async function analyze(program: Worker, fen: string, depth: number, signal: Abor
 }
 
 export function isSacrifice(move: Move) {
+    // A king cannot be a sacrifice. A king move that leaves another piece
+    // hanging is not a sacrifice, even when the king captures something.
+    if (move.piece === 'k') return false
+
     const after = new Chess(move.after)
     const looseAfter = getEnPrisePieces(after, move.color)
     if (!looseAfter.length) return false
 
-    const looseBefore = getEnPrisePieces(new Chess(move.before), move.color)
     const capturedValue = move.captured ? PIECE_VALUES[move.captured] : 0
     // A pinned attacker does not really threaten the piece. Only count a loose
-    // piece when the opponent has a legal capture on it.
+    // piece when the opponent has a legal capture on it. A piece that was
+    // already attacked still counts when the move leaves it en prise: the
+    // evaluation check decides if the sacrifice is sound. This catches
+    // combinations like ...Be6!! that ignore an attack on the queen.
     const capturable = new Set(
         after.moves({ verbose: true })
             .filter(capture => Boolean(capture.captured))
@@ -998,8 +1015,7 @@ export function isSacrifice(move: Move) {
 
     for (const piece of looseAfter) {
         if (!capturable.has(piece.square)) continue
-        const wasAlreadyLoose = looseBefore.some(before => before.square === piece.square && before.value >= piece.value)
-        if (!wasAlreadyLoose && piece.value > capturedValue) return true
+        if (piece.value > capturedValue) return true
     }
 
     return false
@@ -1219,7 +1235,10 @@ function finalizeMove(move: Move, search: CachedSearch | null, previousStaticEva
 
     if (terminal) bestMove = undefined
 
-    const newPreviousStaticEval = [staticEval, ...previousStaticEvals]
+    // Only the last four evaluations are used for move ratings. Keeping the
+    // list short stops long games from storing a quadratic amount of data in
+    // memory and in the review cache.
+    const newPreviousStaticEval = [staticEval, ...previousStaticEvals].slice(0, 4)
 
     const { whiteEval, mateInWhite } = evalValuesFromSearch(staticEval, color)
 
@@ -1741,6 +1760,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         let previousSacrifice = false
         let previousStaticEvals: string[][] = []
         let progress = 0
+        let lastProgressAt = 0
         interface VerifyCandidate {
             index: number,
             move: Move,
@@ -1837,7 +1857,14 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             previousBestMove = search?.bestMove
 
             progress++
-            setProgress((progress / totalMoves) * 100)
+            // Updating the page view after every move makes the interface do
+            // needless renders during a fast review. Ten updates a second is
+            // smooth and keeps the engine loop light.
+            const progressNow = Date.now()
+            if (progress >= totalMoves || progressNow - lastProgressAt >= 100) {
+                lastProgressAt = progressNow
+                setProgress((progress / totalMoves) * 100)
+            }
         }
 
         await Promise.allSettled(runners)

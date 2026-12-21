@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { AccuracyPoint } from "@/engine/accuracy"
 
 const HEIGHT = 150
@@ -46,13 +46,17 @@ export default function AccuracyChart(props: {
         return () => window.removeEventListener("resize", resize)
     }, [])
 
-    const allPoints = [...series.w, ...series.b]
-    const maxMove = Math.max(1, totalMoves ?? 0, ...allPoints.map(point => point.moveNumber))
+    const maxMove = useMemo(() => {
+        let max = Math.max(1, totalMoves ?? 0)
+        for (const point of series.w) max = Math.max(max, point.moveNumber)
+        for (const point of series.b) max = Math.max(max, point.moveNumber)
+        return max
+    }, [series, totalMoves])
     const hasData = series.w.length >= 2 || series.b.length >= 2
     const currentMove = clamp(moveNumber, 0, maxMove)
 
-    const whitePoints = linePoints(series.w, maxMove, width)
-    const blackPoints = linePoints(series.b, maxMove, width)
+    const whitePoints = useMemo(() => linePoints(series.w, maxMove, width), [series.w, maxMove, width])
+    const blackPoints = useMemo(() => linePoints(series.b, maxMove, width), [series.b, maxMove, width])
     const currentX = PADDING_X + (currentMove / maxMove) * Math.max(0, width - PADDING_X * 2)
     const hoveredX = hoveredMove === null ? null : PADDING_X + (hoveredMove / maxMove) * Math.max(0, width - PADDING_X * 2)
 

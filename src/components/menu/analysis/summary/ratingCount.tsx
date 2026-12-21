@@ -1,14 +1,13 @@
 import RatingSVG from "@/components/svg/rating";
 import { move } from "@/engine/stockfish";
 import { SUMMARY_ROWS, SummaryRow } from "@/engine/ratings";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 
 export default function RatingCount(props: { moves: move[] }) {
-    const [counter, setCounter] = useState<{ w: { [key: string]: number }, b: { [key: string]: number } }>({ w: {}, b: {} })
     const [expanded, setExpanded] = useState(false)
     const { moves } = props
 
-    useEffect(() => {
+    const counter = useMemo(() => {
         const newCounter: { w: { [key: string]: number }, b: { [key: string]: number } } = { w: {}, b: {} }
         moves.forEach((move, i) => {
             const rating = move.moveRating as string
@@ -17,7 +16,7 @@ export default function RatingCount(props: { moves: move[] }) {
 
             newCounter[color][rating] = newCounter[color][rating] + 1 || 1
         })
-        setCounter(newCounter)
+        return newCounter
     }, [moves])
 
     function getCount(row: SummaryRow, color: 'w' | 'b') {
