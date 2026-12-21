@@ -28,6 +28,7 @@ export const REPORT_RANGES: ReportRangeOption[] = [
 ]
 
 const CHESS_COM_API = "https://api.chess.com/pub"
+const CHESS_COM_READER = "https://r.jina.ai/"
 
 export class ReportError extends Error { }
 
@@ -233,6 +234,59 @@ function throwIfAborted(signal: AbortSignal) {
     if (signal.aborted) throw abortError()
 }
 
+function reachError() {
+    return new ReportError("Could not reach Chess.com. Check your internet connection and try again.")
+}
+
+function throwForStatus(status: number): never {
+    if (status === 404) throw new ReportError("That Chess.com player could not be found. Check the username and try again.")
+    if (status === 429) throw new ReportError("Chess.com is rate limiting requests. Wait a moment, then try again.")
+    throw new ReportError(`Chess.com returned an error (${status}). Try again in a moment.`)
+}
+
+function parseReaderJson<T>(text: string): T | null {
+    const marker = "Markdown Content:"
+    const index = text.indexOf(marker)
+    let body = (index >= 0 ? text.slice(index + marker.length) : text).trim()
+    if (body[0] !== "{" && body[0] !== "[") {
+        const start = body.search(/[{[]/)
+        if (start < 0) return null
+        body = body.slice(start)
+    }
+
+    try {
+        return JSON.parse(body) as T
+    } catch {
+        return null
+    }
+}
+
+// Some networks and browser privacy settings block direct requests to the
+// Chess.com API (a CORS or connection failure). A public text reader returns
+// the same JSON, so the report still loads when the direct request fails.
+async function fetchJsonThroughReader<T>(url: string, signal: AbortSignal): Promise<T> {
+    let response: Response
+    let text: string
+
+    try {
+        response = await fetch(`${CHESS_COM_READER}${url}`, { signal })
+        text = await response.text()
+    } catch {
+        if (signal.aborted) throw abortError()
+        throw reachError()
+    }
+
+    if (signal.aborted) throw abortError()
+
+    const status = text.match(/Target URL returned error (\d{3})/)
+    if (status) throwForStatus(Number(status[1]))
+    if (!response.ok) throw reachError()
+
+    const parsed = parseReaderJson<T>(text)
+    if (parsed === null) throw reachError()
+    return parsed
+}
+
 async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
     let response: Response
 
@@ -240,12 +294,10 @@ async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
         response = await fetch(url, { signal })
     } catch {
         if (signal.aborted) throw abortError()
-        throw new ReportError("Could not reach Chess.com. Check your internet connection and try again.")
+        return fetchJsonThroughReader<T>(url, signal)
     }
 
-    if (response.status === 404) throw new ReportError("That Chess.com player could not be found. Check the username and try again.")
-    if (response.status === 429) throw new ReportError("Chess.com is rate limiting requests. Wait a moment, then try again.")
-    if (!response.ok) throw new ReportError(`Chess.com returned an error (${response.status}). Try again in a moment.`)
+    if (!response.ok) throwForStatus(response.status)
 
     try {
         return await response.json() as T

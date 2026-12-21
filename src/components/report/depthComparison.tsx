@@ -15,7 +15,7 @@ import { prepareStockfish } from "@/engine/stockfish"
 import { getAproxMemory } from "@/engine/wasmChecks"
 import { formatReportDate } from "./format"
 
-const ENGINE_TIMEOUT = 30000
+const ENGINE_TIMEOUT = 120000
 const STORAGE_KEY = "depthComparison"
 const GAME_COUNTS = [1, 2, 3]
 const GAME_COLORS = [
@@ -61,17 +61,34 @@ interface SavedComparison {
     results: DepthResult[],
 }
 
-function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
+function withTimeout<T>(promise: Promise<T>, milliseconds: number, signal: AbortSignal) {
     return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new ReportError("The analysis engine took too long to start. Reload the page and try again.")), milliseconds)
+        let settled = false
 
-        promise.then(value => {
+        function finish(action: () => void) {
+            if (settled) return
+            settled = true
             clearTimeout(timer)
-            resolve(value)
-        }, error => {
-            clearTimeout(timer)
-            reject(error)
-        })
+            signal.removeEventListener("abort", handleAbort)
+            action()
+        }
+
+        function handleAbort() {
+            finish(() => reject(new ReportError("Comparison cancelled.")))
+        }
+
+        const timer = setTimeout(() => finish(() => reject(
+            new ReportError("The analysis engine took too long to start. Check your connection and try again.")
+        )), milliseconds)
+
+        if (signal.aborted) {
+            handleAbort()
+            return
+        }
+
+        signal.addEventListener("abort", handleAbort)
+
+        promise.then(value => finish(() => resolve(value)), error => finish(() => reject(error)))
     })
 }
 
@@ -363,7 +380,7 @@ export default function DepthComparison(props: { username?: string }) {
             workerRef.current = worker
 
             const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
-            await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
+            await withTimeout(prepareStockfish(worker, 1, hash, controller.signal), ENGINE_TIMEOUT, controller.signal)
 
             if (controller.signal.aborted) throw new ReportError("Comparison cancelled.")
 

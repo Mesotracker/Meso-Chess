@@ -214,6 +214,7 @@ export default function ReportResults(props: {
                     </button>
                     {windowStart ? (
                         <Link
+                            prefetch={false}
                             href={puzzleHref}
                             className="h-9 px-3 flex items-center rounded-borderRoundness bg-backgroundBoxBox text-sm font-extrabold text-backgroundBoxBoxHighlightedHover hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
                             title={`Build a puzzle set from ${puzzleLabel}`}

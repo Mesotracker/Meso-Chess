@@ -17,7 +17,9 @@ import {
 } from "@/engine/stockfish"
 import type { ReviewWorkerPool } from "@/engine/stockfish"
 
-const ENGINE_TIMEOUT = 30000
+const ENGINE_TIMEOUT = 120000
+
+class EngineStartError extends ReportError { }
 
 export type ReportScanStage = "fetching" | "starting" | "analyzing"
 
@@ -55,18 +57,43 @@ export interface ReportScanResult {
     priorRatedGames: number | null,
 }
 
-function withTimeout<T>(promise: Promise<T>, milliseconds: number) {
+function withTimeout<T>(promise: Promise<T>, milliseconds: number, signal: AbortSignal) {
     return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new ReportError("The analysis engine took too long to start. Reload the page and try again.")), milliseconds)
+        let settled = false
 
-        promise.then(value => {
+        function finish(action: () => void) {
+            if (settled) return
+            settled = true
             clearTimeout(timer)
-            resolve(value)
-        }, error => {
-            clearTimeout(timer)
-            reject(error)
-        })
+            signal.removeEventListener("abort", handleAbort)
+            action()
+        }
+
+        function handleAbort() {
+            finish(() => reject(new ReportError("Report cancelled.")))
+        }
+
+        const timer = setTimeout(() => finish(() => reject(
+            new EngineStartError("The analysis engine took too long to start. Check your connection and try again.")
+        )), milliseconds)
+
+        if (signal.aborted) {
+            handleAbort()
+            return
+        }
+
+        signal.addEventListener("abort", handleAbort)
+
+        promise.then(value => finish(() => resolve(value)), error => finish(() => reject(error)))
     })
+}
+
+function skipReason(error: unknown) {
+    const message = error instanceof Error ? error.message : ""
+    if (!message) return "The game could not be read."
+    if (message === "pgn") return "The game record (PGN) could not be read."
+    if (/invalid move in pgn/i.test(message)) return "The game record (PGN) contains an invalid move."
+    return message
 }
 
 // Fetch and analyze every standard game for one player in a range. The report
@@ -96,27 +123,46 @@ export async function scanReportGames(
         worker = created
         callbacks.onWorker?.(created)
 
-        const settings = getEngineSettings()
-        const cores = navigator.hardwareConcurrency ?? 1
-        // Report scans may use a few more threads than a live review.
-        const threads = Math.max(1, Math.min(cores, settings.isMobile ? 3 : 4))
-        await withTimeout(prepareStockfish(created, threads, settings.hash), ENGINE_TIMEOUT)
+        try {
+            const settings = getEngineSettings()
+            const cores = navigator.hardwareConcurrency ?? 1
+            // Report scans may use a few more threads than a live review.
+            const threads = Math.max(1, Math.min(cores, settings.isMobile ? 3 : 4))
+            await withTimeout(prepareStockfish(created, threads, settings.hash, signal), ENGINE_TIMEOUT, signal)
 
-        if (signal.aborted) throw new ReportError("Report cancelled.")
+            if (signal.aborted) throw new ReportError("Report cancelled.")
 
-        // Searches inside each game run across the same worker pool as the
-        // single-game review, so a scan uses every available core.
-        const createdPool = await createReviewPool(created, settings, signal, settings.isMobile ? 3 : 4)
-        pool = createdPool
+            // Searches inside each game run across the same worker pool as the
+            // single-game review, so a scan uses every available core.
+            const createdPool = await withTimeout(createReviewPool(created, settings, signal, settings.isMobile ? 3 : 4), ENGINE_TIMEOUT, signal)
+            pool = createdPool
 
-        if (signal.aborted) {
-            createdPool.close()
-            throw new ReportError("Report cancelled.")
+            if (signal.aborted) {
+                createdPool.close()
+                throw new ReportError("Report cancelled.")
+            }
+
+            openings = await fetchReportOpenings(signal)
+            callbacks.onStage?.("analyzing")
+            callbacks.onMessage?.("Analyzing games…")
+        } catch (error) {
+            // Never keep a dead worker for the next game: stop this scan with a
+            // start error, and let a retry create a fresh worker.
+            try {
+                created.postMessage("quit")
+            } catch { }
+            created.terminate()
+            worker = null
+            pool = null
+            callbacks.onWorker?.(null)
+
+            if (signal.aborted) throw new ReportError("Report cancelled.")
+            if (error instanceof EngineStartError) throw error
+            const detail = error instanceof Error && error.message && error.message !== "canceled" && error.message !== "cancelled"
+                ? error.message
+                : "The analysis engine did not start. Reload the page and try again."
+            throw new EngineStartError(detail)
         }
-
-        openings = await fetchReportOpenings(signal)
-        callbacks.onStage?.("analyzing")
-        callbacks.onMessage?.("Analyzing games…")
     }
 
     try {
@@ -184,7 +230,7 @@ export async function scanReportGames(
                 const activeWorker = worker as Worker | null
                 const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
                 const activePool = pool as ReviewWorkerPool | null
-                if (!activeWorker || !book || !activePool) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
+                if (!activeWorker || !book || !activePool) throw new EngineStartError("The analysis engine did not start. Reload the page and try again.")
 
                 const result = await analyzeReportGameCached(
                     activePool.workers,
@@ -206,10 +252,13 @@ export async function scanReportGames(
                 }
             } catch (gameError) {
                 if (signal.aborted) throw gameError
+                // An engine that cannot start stops the whole scan. Skipping
+                // every game in turn would hide the real reason.
+                if (gameError instanceof EngineStartError) throw gameError
                 skippedList.push({
                     url: game.url,
                     opponent,
-                    reason: gameError instanceof Error ? gameError.message : "The game could not be read.",
+                    reason: skipReason(gameError),
                 })
             }
         }
