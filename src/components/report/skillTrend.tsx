@@ -136,7 +136,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                One point for each day with a scored game between the first and last rated game. Each point uses the last {SKILL_WINDOW_DAYS} days for Elo, wins and accuracy, and the last {SKILL_BONUS_WINDOW_DAYS} days for great moves and brilliants. Rest days have no point, so the smooth curve joins scored days directly and breaks do not drop to 0.
+                One point for each day with a scored game in the scanned range. Each point uses the last {SKILL_WINDOW_DAYS} days for Elo, wins and accuracy, and the last {SKILL_BONUS_WINDOW_DAYS} days for great moves and brilliants. Rest days have no point, so the smooth curve joins scored days directly and breaks do not drop to 0.
             </p>
             {hasTrend ? (
                 <>

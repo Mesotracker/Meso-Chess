@@ -1001,7 +1001,7 @@ function summarizeActivity(games: ReportGame[]): ReportActivity {
     return { activeDays, gamesPerWeek, currentWinStreak, longestWinStreak }
 }
 
-export function summarizeReport(games: ReportGame[]): ReportSummary {
+export function summarizeReport(games: ReportGame[], skillGames?: ReportGame[]): ReportSummary {
     const ratedGames = games.filter(game => game.accuracy !== null && game.elo !== null)
     const totalRatedMoves = ratedGames.reduce((total, game) => total + game.ratedMoves, 0)
     const weightedAccuracy = ratedGames.reduce((total, game) => total + (game.accuracy ?? 0) * game.ratedMoves, 0)
@@ -1091,6 +1091,20 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         eloInterval = { low: Math.max(100, estimatedElo - margin), high: Math.min(3000, estimatedElo + margin) }
     }
 
+    // The skill index always uses the full rolling window up to the newest
+    // game, so every report range shows the same index. Only the history graph
+    // is limited to the days in this report.
+    const skill = buildSkillSummary(skillGames ?? games)
+    if (games.length) {
+        let earliest = games[0].endTime
+        for (const game of games) {
+            if (game.endTime < earliest) earliest = game.endTime
+        }
+        const firstDate = new Date(earliest)
+        const reportStart = new Date(firstDate.getFullYear(), firstDate.getMonth(), firstDate.getDate()).getTime()
+        skill.history = skill.history.filter(point => point.dayStart >= reportStart)
+    }
+
     return {
         games,
         trend: ratedGames.slice().sort((a, b) => a.endTime - b.endTime),
@@ -1100,7 +1114,7 @@ export function summarizeReport(games: ReportGame[]): ReportSummary {
         estimatedElo,
         eloInterval,
         confidence,
-        skill: buildSkillSummary(games),
+        skill,
         totalBrilliants,
         gamesWithBrilliants,
         brilliantBreakdown,

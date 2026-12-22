@@ -335,11 +335,20 @@ export function buildSkillHistory(games: SkillGameInput[]): SkillPoint[] {
 
 export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {
     const allDays = buildSkillDailyHistory(games)
-    // Keep the meter and the graph on scored days, so a break or a day without
-    // bonus moves does not drop the shown index to 0.
+    // Keep the graph on scored days, so a break or a day without bonus moves
+    // does not drop the graph to 0.
     const scored = scoredSkillPoints(allDays)
     const history = scored
-    const last = scored[scored.length - 1] ?? allDays[allDays.length - 1]
+    const latest = allDays[allDays.length - 1]
+    // The current index uses the newest scored day inside the last
+    // SKILL_WINDOW_DAYS days. A scored day older than that is stale, and this
+    // keeps the meter the same when a report loads only part of the history.
+    const latestDate = latest ? new Date(latest.dayStart) : null
+    const recentStart = latestDate
+        ? new Date(latestDate.getFullYear(), latestDate.getMonth(), latestDate.getDate() - (SKILL_WINDOW_DAYS - 1)).getTime()
+        : 0
+    const recent = scored.filter(point => point.dayStart >= recentStart)
+    const last = recent[recent.length - 1] ?? latest
     const index = last?.index ?? 0
 
     return {

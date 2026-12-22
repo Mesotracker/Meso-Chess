@@ -1,13 +1,12 @@
 import { CustomLine } from "@/context/analyze"
 import { move, moveRating, square } from "@/engine/stockfish"
 import { getKeyMoments } from "@/engine/gameReview"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import Comments, { FormatEval } from "./comments"
 import { WHITE } from "chess.js"
 import GameChart from "../gameChart"
 import RatingSVG from "@/components/svg/rating"
 import { RATING_META, RATING_ORDER } from "@/engine/ratings"
-import { maxVertical } from "../../../../../tailwind.config"
 
 export const RATING_TEXT_COLORS = RATING_ORDER.reduce((colors, rating) => {
     colors[rating] = RATING_META[rating].textClass
@@ -39,12 +38,7 @@ export function getLastBookMove(moves: move[]) {
 export default function Moves(props: { moves: move[], overallGameComment: string, container: HTMLElement, moveNumber: number, setMoveNumber: (moveNumber: number) => void, setAnimation: (animation: boolean) => void, setForward: (forward: boolean) => void, customLine: CustomLine, returnedToNormalGame: square[] | null, analyzingMove: boolean, showKeyMomentNav?: boolean }) {
     const { moves, overallGameComment, container, moveNumber, setMoveNumber, setAnimation, setForward, customLine, analyzingMove, showKeyMomentNav = true } = props
 
-    const [movesHeight, setMovesHeight] = useState(0)
-
-    const componentRef = useRef<HTMLDivElement>(null)
-    const commentsRef = useRef<HTMLDivElement>(null)
     const moveListRef = useRef<HTMLUListElement>(null)
-    const gameChartRef = useRef<HTMLDivElement>(null)
 
     const firstMoveBlack = moves[1]?.color === WHITE
 
@@ -85,64 +79,43 @@ export default function Moves(props: { moves: move[], overallGameComment: string
         return nextTurns
     }, [moves, firstMoveBlack])
 
+    // Every move sits in the page flow, so the menu itself scrolls. Keep the
+    // shown move in view without moving the list when it is already visible.
     function scrollToCurrentMove() {
-        if (!moveListRef.current) return
+        const list = moveListRef.current
+        if (!list) return
 
-        const moveListRow = moveListRef.current.getElementsByTagName('li')[0]
-        if (!moveListRow) return
+        const turnIndex = moveNumber <= 0 ? 0 : firstMoveBlack ? Math.floor(moveNumber / 2) : Math.floor((moveNumber - 1) / 2)
+        const row = list.children[turnIndex] as HTMLElement | undefined
+        if (!row) return
 
-        const turnHeight = moveListRow.offsetHeight
+        let scroller: HTMLElement | null = list.parentElement
+        while (scroller) {
+            const style = window.getComputedStyle(scroller)
+            if (/(auto|scroll)/.test(style.overflowY) && scroller.scrollHeight > scroller.clientHeight + 1) break
+            scroller = scroller.parentElement
+        }
 
-        const gap = 4
+        const behavior: ScrollBehavior = moveNumber ? "smooth" : "instant"
+        const padding = 8
 
-        moveListRef.current.scrollTo({
-            behavior: moveNumber ? "smooth" : "instant",
-            top: (turnHeight * Math.floor((moveNumber - 1) / 2)) + (gap * (Math.floor((moveNumber - 1) / 2))),
-        })
-    }
-
-    useEffect(scrollToCurrentMove, [moveNumber])
-
-    useEffect(scrollToCurrentMove, [])
-
-    function resizeMoves() {
-        if (!componentRef.current || !commentsRef.current || !moveListRef.current || !gameChartRef.current) return
-
-        // On narrow screens the menu has no fixed height, so the whole menu
-        // scrolls and the move list can grow with its content.
-        if (window.innerWidth < maxVertical) {
-            setMovesHeight(0)
-            moveListRef.current.style.height = ''
+        if (!scroller) {
+            const rowRect = row.getBoundingClientRect()
+            if (rowRect.top < padding) window.scrollBy({ top: rowRect.top - padding, behavior })
+            else if (rowRect.bottom > window.innerHeight - padding) window.scrollBy({ top: rowRect.bottom - window.innerHeight + padding, behavior })
             return
         }
 
-        const totalHeight = componentRef.current.offsetHeight
-
-        const commentsHeight = commentsRef.current.offsetHeight
-        const gameChartHeight = gameChartRef.current.offsetHeight
-
-        const newMovesHeight = Math.max(120, totalHeight - (commentsHeight + gameChartHeight))
-
-        setMovesHeight(previous => previous === newMovesHeight ? previous : newMovesHeight)
-        moveListRef.current.style.height = `${newMovesHeight}px`
+        const rowRect = row.getBoundingClientRect()
+        const scrollerRect = scroller.getBoundingClientRect()
+        if (rowRect.top < scrollerRect.top + padding) {
+            scroller.scrollTo({ top: scroller.scrollTop + (rowRect.top - scrollerRect.top) - padding, behavior })
+        } else if (rowRect.bottom > scrollerRect.bottom - padding) {
+            scroller.scrollTo({ top: scroller.scrollTop + (rowRect.bottom - scrollerRect.bottom) + padding, behavior })
+        }
     }
 
-    useEffect(() => {
-        resizeMoves()
-
-        window.addEventListener('resize', resizeMoves)
-
-        // The comment card changes height when the shown move changes. Watch
-        // the layout instead of measuring it again on every move.
-        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resizeMoves()) : null
-        const elements = [componentRef.current, commentsRef.current, gameChartRef.current]
-        if (observer) elements.forEach(element => { if (element) observer.observe(element) })
-
-        return () => {
-            window.removeEventListener('resize', resizeMoves)
-            observer?.disconnect()
-        }
-    }, [])
+    useEffect(scrollToCurrentMove, [moveNumber])
 
     function handleMoveClick(number: number) {
         setMoveNumber(number)
@@ -166,8 +139,8 @@ export default function Moves(props: { moves: move[], overallGameComment: string
     const previousMove = moveNumber > 0 ? moves[moveNumber - 1] : undefined
 
     return (
-        <div ref={componentRef} className="flex flex-col gap-3 items-center vertical:h-full">
-            <div ref={commentsRef} className="w-full flex flex-col items-center gap-1.5">
+        <div className="flex flex-col gap-3 items-center w-full">
+            <div className="w-full flex flex-col items-center gap-1.5">
                 {showKeyMomentNav && customLine.moveNumber < 0 && keyMoments.length > 0 ? (
                     <div className="w-[85%] flex flex-row items-center justify-between gap-2 text-[11px] font-bold text-foregroundGrey">
                         <button
@@ -210,7 +183,7 @@ export default function Moves(props: { moves: move[], overallGameComment: string
                     {previousMove?.bestMoveSan ? `Best move here: ${previousMove.bestMoveSan}` : "Best move here"}
                 </div>
             </div>
-            <ul style={movesHeight ? { height: movesHeight } : undefined} ref={moveListRef} className="gap-y-1 overflow-y-auto overflow-x-hidden w-[85%] select-none flex flex-col shrink-0">
+            <ul ref={moveListRef} className="gap-y-1 w-[85%] select-none flex flex-col">
                 {turns.map((turn, i) => (
                     <li key={i} className="flex flex-row text-foregroundGrey items-center w-full">
                         <span className="font-bold w-[33px]">{turn[0]}.</span>
@@ -242,7 +215,7 @@ export default function Moves(props: { moves: move[], overallGameComment: string
                     </li>
                 ))}
             </ul>
-            <div ref={gameChartRef} className="flex flex-col items-center">
+            <div className="flex flex-col items-center">
                 <GameChart container={container} moves={moves} moveNumber={moveNumber} setMoveNumber={setMoveNumber} setAnimation={setAnimation} setForward={setForward} />
             </div>
         </div>

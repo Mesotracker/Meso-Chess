@@ -9,13 +9,14 @@ import {
     summarizeReport,
 } from "@/engine/playerReport"
 import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
+import { SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import DepthPicker from "@/components/depth/depthPicker"
 import type { ReportArchive, ReportGame, ReportRange } from "@/engine/playerReport"
 import { scanReportGames } from "./reportScan"
 import type { ScanCurrentGame } from "./reportScan"
 import ReportCalendar from "./reportCalendar"
 import ReportResults from "./reportResults"
-import { formatReportDate, formatReportDay, formatReportDayKey } from "./format"
+import { formatReportDate, formatReportDay, formatReportDayKey, formatTimeRemaining } from "./format"
 
 type ReportStatus = "idle" | "fetching" | "starting" | "analyzing" | "done" | "empty"
 
@@ -45,6 +46,7 @@ function loadSavedScan(): SavedScan | null {
 
 interface RangeScan {
     games: ReportGame[],
+    skillGames: ReportGame[],
     skipped: number,
 }
 
@@ -77,8 +79,10 @@ export default function PlayerReport() {
     const [status, setStatus] = useState<ReportStatus>("idle")
     const [message, setMessage] = useState("")
     const [progress, setProgress] = useState(0)
+    const [timeRemaining, setTimeRemaining] = useState<number | null>(null)
     const [currentGame, setCurrentGame] = useState<ScanCurrentGame | null>(null)
     const [games, setGames] = useState<ReportGame[]>([])
+    const [skillGames, setSkillGames] = useState<ReportGame[]>([])
     const [skipped, setSkipped] = useState(0)
     const [skippedDetails, setSkippedDetails] = useState<{ url: string, opponent: string, reason: string }[]>([])
     const [error, setError] = useState<string | null>(null)
@@ -99,7 +103,7 @@ export default function PlayerReport() {
     const calendarRequestRef = useRef<string | null>(null)
 
     const running = status === "fetching" || status === "starting" || status === "analyzing"
-    const summary = useMemo(() => summarizeReport(games), [games])
+    const summary = useMemo(() => summarizeReport(games, skillGames), [games, skillGames])
     const rangeLabel = REPORT_RANGES.find(option => option.id === resultRange)?.label ?? "Selected range"
     const calendarMonths = useMemo(() => calendarArchives.map(archive => archive.month), [calendarArchives])
 
@@ -211,9 +215,11 @@ export default function PlayerReport() {
 
         setError(null)
         setGames([])
+        setSkillGames([])
         setSkipped(0)
         setSkippedDetails([])
         setProgress(0)
+        setTimeRemaining(null)
         setSavedCount(0)
         setPriorRatedGames(null)
         setCurrentGame(null)
@@ -247,6 +253,7 @@ export default function PlayerReport() {
                     },
                     onMessage: setMessage,
                     onProgress: setProgress,
+                    onTimeRemaining: setTimeRemaining,
                     onCurrentGame: setCurrentGame,
                     onCachedCount: setSavedCount,
                     onWorker: worker => {
@@ -270,7 +277,7 @@ export default function PlayerReport() {
             setPriorRatedGames(result.priorRatedGames)
 
             if (!slice) {
-                rangeScanRef.current = { games: result.games, skipped: result.skipped }
+                rangeScanRef.current = { games: result.games, skillGames: result.skillGames, skipped: result.skipped }
             }
 
             localStorage.removeItem(LAST_SCAN_KEY)
@@ -278,6 +285,7 @@ export default function PlayerReport() {
             setProgress(100)
             setMessage("")
             setGames(result.games)
+            setSkillGames(result.skillGames)
             setStatus("done")
         } catch (reportError) {
             if (controller.signal.aborted) {
@@ -289,6 +297,7 @@ export default function PlayerReport() {
             setError(reportError instanceof ReportError ? reportError.message : "The report could not be finished. Try again in a moment.")
             setStatus("idle")
         } finally {
+            setTimeRemaining(null)
             setCurrentGame(null)
             abortRef.current = null
             workerRef.current = null
@@ -343,6 +352,7 @@ export default function PlayerReport() {
 
         setActiveSlice(null)
         setGames(cached.games)
+        setSkillGames(cached.skillGames)
         setSkipped(cached.skipped)
         setProgress(100)
         setError(null)
@@ -425,6 +435,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
+                    The skill index always uses the last {SKILL_WINDOW_DAYS} days, so games before the range are scanned when the index needs them.
                     A repeat range or a calendar day from an earlier scan is not searched again.
                 </p>
             </form>
@@ -473,7 +484,14 @@ export default function PlayerReport() {
                             {message}
                             {savedCount ? ` · ${savedCount} ${savedCount === 1 ? "game" : "games"} from saved analysis` : ""}
                         </span>
-                        {currentGame ? <span className="whitespace-nowrap">Game {currentGame.index} of {currentGame.total}</span> : ""}
+                        <span className="flex flex-row flex-wrap items-center gap-x-3 gap-y-1">
+                            {status === "analyzing" ? (
+                                <span className={`whitespace-nowrap ${timeRemaining !== null ? "font-bold text-foreground" : ""}`}>
+                                    {timeRemaining !== null ? `About ${formatTimeRemaining(timeRemaining)} left` : "Estimating time left…"}
+                                </span>
+                            ) : ""}
+                            {currentGame ? <span className="whitespace-nowrap">Game {currentGame.index} of {currentGame.total}</span> : ""}
+                        </span>
                     </div>
 
                     <div className="flex flex-row flex-wrap justify-between items-center gap-2">

@@ -8,7 +8,7 @@ import { CompareEloChart, CompareSkillChart, COMPARE_COLORS } from "./compareCha
 import type { ComparePlayer } from "./compareCharts"
 import { scanReportGames } from "./reportScan"
 import type { ScanCurrentGame } from "./reportScan"
-import { formatReportDate } from "./format"
+import { formatReportDate, formatTimeRemaining } from "./format"
 
 export interface CompareSliceWindow {
     start: number,
@@ -96,6 +96,7 @@ export default function CompareSection(props: {
     const [status, setStatus] = useState<"idle" | "scanning" | "done">("idle")
     const [message, setMessage] = useState("")
     const [progress, setProgress] = useState(0)
+    const [timeRemaining, setTimeRemaining] = useState<number | null>(null)
     const [currentGame, setCurrentGame] = useState<ScanCurrentGame | null>(null)
     const [savedCount, setSavedCount] = useState(0)
     const [error, setError] = useState<string | null>(null)
@@ -124,6 +125,7 @@ export default function CompareSection(props: {
         setStatus("idle")
         setMessage("")
         setProgress(0)
+        setTimeRemaining(null)
         setCurrentGame(null)
         setSavedCount(0)
     }, [username, range, depth, sliceLabel, sliceStart, sliceEnd])
@@ -151,6 +153,7 @@ export default function CompareSection(props: {
 
         setStatus("idle")
         setMessage("")
+        setTimeRemaining(null)
         setCurrentGame(null)
     }
 
@@ -173,6 +176,7 @@ export default function CompareSection(props: {
         setStatus("scanning")
         setMessage("Fetching game archives…")
         setProgress(0)
+        setTimeRemaining(null)
         setCurrentGame(null)
         setSavedCount(0)
 
@@ -194,6 +198,7 @@ export default function CompareSection(props: {
                     },
                     onMessage: setMessage,
                     onProgress: setProgress,
+                    onTimeRemaining: setTimeRemaining,
                     onCurrentGame: setCurrentGame,
                     onCachedCount: setSavedCount,
                     onWorker: worker => {
@@ -207,7 +212,7 @@ export default function CompareSection(props: {
 
             setComparison({
                 username: target,
-                summary: summarizeReport(result.games),
+                summary: summarizeReport(result.games, result.skillGames),
                 accountGames: result.priorRatedGames,
             })
             setProgress(100)
@@ -219,6 +224,7 @@ export default function CompareSection(props: {
             setStatus("idle")
             setMessage("")
         } finally {
+            setTimeRemaining(null)
             setCurrentGame(null)
             abortRef.current = null
             workerRef.current = null
@@ -292,7 +298,14 @@ export default function CompareSection(props: {
                             {message}
                             {savedCount ? ` · ${savedCount} ${savedCount === 1 ? "game" : "games"} from saved analysis` : ""}
                         </span>
-                        {currentGame ? <span className="whitespace-nowrap">Game {currentGame.index} of {currentGame.total}</span> : ""}
+                        <span className="flex flex-row flex-wrap items-center gap-x-3 gap-y-1">
+                            {message === "Analyzing games…" ? (
+                                <span className={`whitespace-nowrap ${timeRemaining !== null ? "font-bold text-foreground" : ""}`}>
+                                    {timeRemaining !== null ? `About ${formatTimeRemaining(timeRemaining)} left` : "Estimating time left…"}
+                                </span>
+                            ) : ""}
+                            {currentGame ? <span className="whitespace-nowrap">Game {currentGame.index} of {currentGame.total}</span> : ""}
+                        </span>
                     </div>
                     <div className="flex flex-row flex-wrap justify-between items-center gap-2">
                         <span className="min-w-0 truncate text-xs text-foregroundGrey">

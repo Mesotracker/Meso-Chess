@@ -5,9 +5,11 @@ import {
     fetchReportOpenings,
     fetchReportPriorRatedGames,
     getCachedReportGame,
+    REPORT_RANGES,
     ReportError,
 } from "@/engine/playerReport"
-import type { ReportArchive, ReportGame, ReportRange, ReportWindow } from "@/engine/playerReport"
+import type { ChessComGame, ReportArchive, ReportGame, ReportRange, ReportWindow } from "@/engine/playerReport"
+import { SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import {
     createReviewPool,
     getEngineSettings,
@@ -18,6 +20,7 @@ import {
 import type { ReviewWorkerPool } from "@/engine/stockfish"
 
 const ENGINE_TIMEOUT = 120000
+const DAY_MS = 24 * 60 * 60 * 1000
 
 class EngineStartError extends ReportError { }
 
@@ -40,10 +43,17 @@ export interface ReportScanWindow extends ReportWindow {
     label?: string,
 }
 
+export interface ReportScanOptions {
+    // The skill index needs games before the selected range. Other callers,
+    // such as the cheating check, can skip that extra work.
+    includeSkillWindow?: boolean,
+}
+
 export interface ReportScanCallbacks {
     onStage?: (stage: ReportScanStage) => void,
     onMessage?: (message: string) => void,
     onProgress?: (percent: number) => void,
+    onTimeRemaining?: (milliseconds: number | null) => void,
     onCurrentGame?: (game: ScanCurrentGame | null) => void,
     onCachedCount?: (count: number) => void,
     onWorker?: (worker: Worker | null) => void,
@@ -51,6 +61,7 @@ export interface ReportScanCallbacks {
 
 export interface ReportScanResult {
     games: ReportGame[],
+    skillGames: ReportGame[],
     skipped: number,
     skippedDetails: SkippedReportGame[],
     archives: ReportArchive[],
@@ -106,12 +117,40 @@ export async function scanReportGames(
     rangeWindow: ReportScanWindow | null,
     signal: AbortSignal,
     callbacks: ReportScanCallbacks = {},
+    options: ReportScanOptions = {},
 ): Promise<ReportScanResult> {
     let worker: Worker | null = null
     let pool: ReviewWorkerPool | null = null
     let openings: Awaited<ReturnType<typeof fetchReportOpenings>> | null = null
     const skippedList: SkippedReportGame[] = []
     let cachedHits = 0
+    let lastProgress = 0
+    let sampleProgress = 0
+    let sampleAt = Date.now()
+    let progressRate: number | null = null
+    let etaTimer: ReturnType<typeof setInterval> | null = null
+
+    // Percent of the scan per millisecond, learned from real analysis moves.
+    // Progress jumps from saved games are left out.
+    function emitTimeRemaining() {
+        if (progressRate === null || progressRate <= 0 || lastProgress <= 0) {
+            callbacks.onTimeRemaining?.(null)
+            return
+        }
+
+        const remainingMs = Math.max(0, 100 - lastProgress) / progressRate
+        callbacks.onTimeRemaining?.(Number.isFinite(remainingMs) ? remainingMs : null)
+    }
+
+    function resetEtaClock() {
+        sampleProgress = lastProgress
+        sampleAt = Date.now()
+    }
+
+    function startEtaClock() {
+        if (etaTimer !== null) return
+        etaTimer = setInterval(emitTimeRemaining, 1000)
+    }
 
     async function ensureEngine() {
         if (worker) return
@@ -145,6 +184,8 @@ export async function scanReportGames(
             }
 
             openings = await fetchReportOpenings(signal)
+            // Engine start is not part of the game analysis pace.
+            resetEtaClock()
             callbacks.onStage?.("analyzing")
             callbacks.onMessage?.("Analyzing games…")
         } catch (error) {
@@ -174,16 +215,50 @@ export async function scanReportGames(
         const fetched = await fetchReportGames(player, range, signal, callbacks.onMessage, rangeWindow ?? undefined)
 
         if (!fetched.games.length) {
-            return { games: [], skipped: 0, skippedDetails: [], archives: fetched.archives, priorRatedGames: null }
+            return { games: [], skillGames: [], skipped: 0, skippedDetails: [], archives: fetched.archives, priorRatedGames: null }
         }
+
+        // The skill index always covers its full rolling window up to the
+        // newest game. Fetch the games before the range that the window needs,
+        // so Past day, 7 days and All time show the same index.
+        const withSkillWindow = options.includeSkillWindow !== false
+        const allTime = range === "all" && !rangeWindow
+        const newestEnd = fetched.games[0].end_time * 1000
+        const rangeDays = rangeWindow
+            ? Math.max(1, Math.ceil((rangeWindow.end - rangeWindow.start) / DAY_MS))
+            : REPORT_RANGES.find(option => option.id === range)?.days ?? SKILL_WINDOW_DAYS
+        const skillStart = newestEnd - (SKILL_WINDOW_DAYS + rangeDays + 2) * DAY_MS
+        let extraGames: ChessComGame[] = []
+
+        if (!allTime && withSkillWindow) {
+            const scopeStart = rangeWindow ? rangeWindow.start : Date.now() - rangeDays * DAY_MS
+            try {
+                const extra = await fetchReportGames(player, range, signal, undefined, {
+                    start: skillStart,
+                    end: Math.min(Date.now(), scopeStart + DAY_MS),
+                })
+                extraGames = extra.games
+            } catch (error) {
+                if (signal.aborted) throw error
+                // The selected range still works when older months cannot load.
+            }
+        }
+
+        // Analyze each game once, newest first. Report games and skill window
+        // games can overlap; the URL keeps them unique.
+        const targetByUrl = new Map<string, ChessComGame>()
+        for (const game of extraGames) targetByUrl.set(game.url, game)
+        for (const game of fetched.games) targetByUrl.set(game.url, game)
+        const targets = Array.from(targetByUrl.values()).sort((a, b) => b.end_time - a.end_time)
+        const reportUrls = new Set(fetched.games.map(game => game.url))
 
         // Account game count lets the FIDE chart keep the same K-factor
         // across different report ranges.
         const priorRatedGames = await fetchReportPriorRatedGames(player, signal)
         if (signal.aborted) throw new ReportError("Report cancelled.")
 
-        const total = fetched.games.length
-        const analyzed: ReportGame[] = []
+        const total = targets.length
+        const analyzedByUrl = new Map<string, ReportGame>()
         // Batch scans use a light node budget and skip review-only work so
         // a report can cover many games quickly.
         const scanOptions = {
@@ -193,20 +268,43 @@ export async function scanReportGames(
             reuseEngine: true,
         }
         let lastPercent = -1
-        const reportProgress = (value: number) => {
+        const reportProgress = (value: number, savedGame = false) => {
             const percent = Math.min(99, Math.round(value))
             if (percent === lastPercent) return
+
+            const now = Date.now()
             lastPercent = percent
+            lastProgress = percent
+
+            if (savedGame) {
+                // Saved games move the bar at once. Leave those jumps out so
+                // the estimate follows the speed of the real analysis.
+                sampleProgress = percent
+                sampleAt = now
+            } else {
+                const deltaPercent = percent - sampleProgress
+                const deltaMs = now - sampleAt
+                if (deltaPercent > 0 && deltaMs > 0) {
+                    const rate = deltaPercent / deltaMs
+                    progressRate = progressRate === null ? rate : progressRate * 0.7 + rate * 0.3
+                    sampleProgress = percent
+                    sampleAt = now
+                }
+            }
+
             callbacks.onProgress?.(percent)
+            emitTimeRemaining()
         }
 
         callbacks.onStage?.("analyzing")
         callbacks.onMessage?.("Analyzing games…")
+        resetEtaClock()
+        startEtaClock()
 
-        for (let i = 0; i < fetched.games.length; i++) {
+        for (let i = 0; i < targets.length; i++) {
             if (signal.aborted) throw new ReportError("Report cancelled.")
 
-            const game = fetched.games[i]
+            const game = targets[i]
             const opponent = game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username
             callbacks.onCurrentGame?.({
                 index: i + 1,
@@ -220,10 +318,10 @@ export async function scanReportGames(
                 if (signal.aborted) throw new ReportError("Report cancelled.")
 
                 if (cached) {
-                    analyzed.push(cached)
+                    analyzedByUrl.set(game.url, cached)
                     cachedHits++
                     callbacks.onCachedCount?.(cachedHits)
-                    reportProgress(((i + 1) / total) * 100)
+                    reportProgress(((i + 1) / total) * 100, true)
                     continue
                 }
 
@@ -247,7 +345,7 @@ export async function scanReportGames(
                     scanOptions
                 )
 
-                analyzed.push(result.game)
+                analyzedByUrl.set(game.url, result.game)
                 if (result.cached) {
                     cachedHits++
                     callbacks.onCachedCount?.(cachedHits)
@@ -257,15 +355,25 @@ export async function scanReportGames(
                 // An engine that cannot start stops the whole scan. Skipping
                 // every game in turn would hide the real reason.
                 if (gameError instanceof EngineStartError) throw gameError
-                skippedList.push({
-                    url: game.url,
-                    opponent,
-                    reason: skipReason(gameError),
-                })
+                // Only games in the selected range count as skipped games of
+                // this report. Extra skill window games are optional context.
+                if (reportUrls.has(game.url)) {
+                    skippedList.push({
+                        url: game.url,
+                        opponent,
+                        reason: skipReason(gameError),
+                    })
+                }
             }
         }
 
-        if (!analyzed.length) {
+        const reportGames: ReportGame[] = []
+        for (const game of fetched.games) {
+            const analyzedGame = analyzedByUrl.get(game.url)
+            if (analyzedGame) reportGames.push(analyzedGame)
+        }
+
+        if (!reportGames.length) {
             if (skippedList.length > 0) {
                 throw new ReportError(`None of the games in this range could be analyzed. First skipped game: ${skippedList[0].reason}`)
             }
@@ -274,14 +382,27 @@ export async function scanReportGames(
                 : "None of the games in this range could be analyzed. Try a different range or player.")
         }
 
+        const skillGames: ReportGame[] = []
+        for (const game of targets) {
+            if (!allTime && withSkillWindow && game.end_time * 1000 < skillStart) continue
+            const analyzedGame = analyzedByUrl.get(game.url)
+            if (analyzedGame) skillGames.push(analyzedGame)
+        }
+
         return {
-            games: analyzed,
+            games: reportGames,
+            skillGames,
             skipped: skippedList.length,
             skippedDetails: skippedList,
             archives: fetched.archives,
             priorRatedGames,
         }
     } finally {
+        if (etaTimer !== null) {
+            clearInterval(etaTimer)
+            etaTimer = null
+        }
+        callbacks.onTimeRemaining?.(null)
         callbacks.onCurrentGame?.(null)
         callbacks.onWorker?.(null)
 

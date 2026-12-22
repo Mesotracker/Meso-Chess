@@ -104,7 +104,7 @@ export default function Menu() {
     ]
 
     return (
-        <div ref={menuRef} className="vertical:h-full w-full max-w-[500px] pb-8 vertical:pb-0 vertical:min-h-0 min-h-[380px] navTop:min-h-[600px] select-text bg-backgroundBox rounded-borderRoundness flex-grow vertical:max-w-[500px] vertical:min-w-[400px] flex flex-col gap-4 overflow-hidden">
+        <div ref={menuRef} className="vertical:h-full w-full max-w-[500px] pb-8 vertical:pb-0 vertical:min-h-0 navTop:min-h-[600px] min-h-[380px] select-text bg-backgroundBox rounded-borderRoundness flex-grow shrink-0 navTop:shrink vertical:max-w-[500px] vertical:min-w-[400px] flex flex-col gap-4 overflow-hidden">
             <menu className="flex flex-row relative select-none sticky top-0 z-20 bg-backgroundBox">
                 {tabs.map((t, i) => {
                     if (!t.show) return
@@ -114,7 +114,7 @@ export default function Menu() {
                 })}
             </menu>
             {pageState === 'analyze' || pageState === 'analyzeCustom' ? <div className="px-4"><SandboxPanel /></div> : ''}
-            <div className="overflow-y-auto h-full flex flex-col">
+            <div className="overflow-y-auto flex-1 min-h-0 flex flex-col">
                 {pageState === 'default' && tab === 'analyze' ? <><Form setData={setData} selectGame={(username: string, platform: platform) => { setUsername({platform, username}) }} depth={[depth, setDepth]} selected={[selected, select]} /><RecentReviews /></> : ''}
                 {pageState === 'default' && tab === 'selectGame' && username.platform === "chessCom" && username.username ? <SelectChessComGame stopSelecting={stopSelecting} username={username.username} depth={depth} /> : ''}
                 {pageState === 'default' && tab === 'selectGame' && username.platform === "lichessOrg" && username.username ? <SelectLichessOrgGame stopSelecting={stopSelecting} username={username.username} depth={depth} /> : ''}
