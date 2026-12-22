@@ -228,7 +228,7 @@ export default function FairPlayIndicator(props: { games: ReportGame[], rangeLab
             </div>
 
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                This is a fast statistical check of the scanned games. It compares accuracy, mistakes, blunders, ACPL and play in worse positions with the player&apos;s rating. It is not proof of cheating: strong players and lucky games can score high, and some cheats stay hidden. Scan a wider range, such as All time, to check more games.
+                This is a fast statistical check of the scanned games. It compares accuracy, mistakes, blunders, ACPL and play in worse positions with the player&apos;s rating. Low-rated games get a wider margin, because accuracy swings more at that level. It is not proof of cheating: strong players and lucky games can score high, and some cheats stay hidden. Scan a wider range, such as All time, to check more games.
             </p>
         </section>
     )

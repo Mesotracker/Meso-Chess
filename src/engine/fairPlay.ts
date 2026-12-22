@@ -84,17 +84,39 @@ function isRatable(game: ReportGame) {
 }
 
 // Accuracy rises slowly with rating. This curve puts the expected accuracy
-// near 72% at 1200, 79% at 1600 and 89% at 2400. A player far above this line
-// is worth a closer look.
+// near 66% at 800, 68% at 1000, 72% at 1200, 79% at 1600 and 89% at 2400.
+// Low ratings keep a 66% floor, because accuracy in beginner games is higher
+// than a plain log curve suggests. A player far above this line is worth a
+// closer look.
 export function expectedAccuracyFor(rating: number | null | undefined) {
     const safe = clamp(rating && rating > 0 ? rating : 1500, 600, 3200)
-    return clamp(62 + 17 * Math.log2(safe / 800), 58, 90)
+    return clamp(62 + 17 * Math.log2(safe / 800), 66, 90)
+}
+
+// Low-rated games swing more between good and bad accuracy. A 300-rated
+// player can play one game at 1200 level and the next like a beginner, so a
+// low rating needs a bigger accuracy excess before it counts as evidence.
+function lowRatingMargin(rating: number | null | undefined) {
+    if (rating === null || rating === undefined || rating <= 0) return 0
+    return clamp((1300 - rating) / 40, 0, 16)
+}
+
+// The game rating comes from accuracy, and it is pulled toward 1000 and
+// toward opponent rating + 400. Below about 1300 those pulls make a low-rated
+// player's game rating look further from their rating than it is, so trust
+// the rating gap less there.
+function gapTrust(rating: number | null | undefined) {
+    if (rating === null || rating === undefined || rating <= 0) return 1
+    return clamp((rating - 700) / 600, 0, 1)
 }
 
 interface ScoredGame {
     finding: FairPlayGameFinding,
     excess: number,
+    rawExcess: number,
     expected: number,
+    margin: number,
+    rating: number | null,
     errors: number,
     cleanHigh: boolean,
     fast: boolean,
@@ -113,7 +135,9 @@ function evaluateGame(game: ReportGame): ScoredGame | null {
     const accuracy = game.accuracy as number
     const rating = game.playerRating > 0 ? game.playerRating : null
     const expected = expectedAccuracyFor(rating)
-    const excess = accuracy - expected
+    const margin = lowRatingMargin(rating)
+    const rawExcess = accuracy - expected
+    const excess = Math.max(0, rawExcess - margin)
     const errors = game.mistakes + game.blunders
     const ratedMoves = game.ratedMoves
     const acpl = game.acpl
@@ -125,9 +149,9 @@ function evaluateGame(game: ReportGame): ScoredGame | null {
     const reasons: Reason[] = []
 
     if (excess >= 18) {
-        reasons.push({ text: `Accuracy ${accuracy.toFixed(0)}% is about ${Math.round(excess)} points above the expected ${Math.round(expected)}%${ratingText}`, weight: 24 })
+        reasons.push({ text: `Accuracy ${accuracy.toFixed(0)}% is about ${Math.round(rawExcess)} points above the expected ${Math.round(expected)}%${ratingText}`, weight: 24 })
     } else if (excess >= 12) {
-        reasons.push({ text: `Accuracy ${accuracy.toFixed(0)}% is about ${Math.round(excess)} points above the expected ${Math.round(expected)}%${ratingText}`, weight: 16 })
+        reasons.push({ text: `Accuracy ${accuracy.toFixed(0)}% is about ${Math.round(rawExcess)} points above the expected ${Math.round(expected)}%${ratingText}`, weight: 16 })
     } else if (excess >= 6) {
         reasons.push({ text: `Accuracy ${accuracy.toFixed(0)}% is above the expected ${Math.round(expected)}%${ratingText}`, weight: 8 })
     }
@@ -150,21 +174,23 @@ function evaluateGame(game: ReportGame): ScoredGame | null {
         else if (acpl <= 14) reasons.push({ text: `Low average centipawn loss (${acpl.toFixed(0)})`, weight: 5 })
     }
 
-    const behindThreshold = Math.min(96, Math.max(85, expected + 6))
+    const behindThreshold = Math.min(96, Math.max(85, expected + 6 + margin))
     if (behind.moves >= 5 && behind.accuracy !== null && behind.accuracy >= behindThreshold) {
         reasons.push({ text: `Strong defense: ${behind.accuracy.toFixed(0)}% accuracy when behind`, weight: 10 })
     }
 
     if (fast && ratedMoves >= 12) {
-        const fastThreshold = Math.min(94, Math.max(88, expected + 8))
+        const fastThreshold = Math.min(96, Math.max(88, expected + 8 + margin))
         if (accuracy >= fastThreshold) {
             reasons.push({ text: `High accuracy in a fast ${timeClass} game (${accuracy.toFixed(0)}%)`, weight: 10 })
         }
     }
 
     if (eloGap !== null && accuracy >= 88) {
-        if (eloGap >= 500) reasons.push({ text: `Game rating about ${Math.round(eloGap)} points above the ${rating} rating`, weight: 14 })
-        else if (eloGap >= 300) reasons.push({ text: `Game rating about ${Math.round(eloGap)} points above the ${rating} rating`, weight: 8 })
+        const gapWeight = Math.round((eloGap >= 500 ? 14 : eloGap >= 300 ? 8 : 0) * gapTrust(rating))
+        if (gapWeight >= 3) {
+            reasons.push({ text: `Game rating about ${Math.round(eloGap)} points above the ${rating} rating`, weight: gapWeight })
+        }
     }
 
     const counts = game.moveCounts
@@ -197,7 +223,10 @@ function evaluateGame(game: ReportGame): ScoredGame | null {
             reasons: reasons.map(reason => reason.text),
         },
         excess,
+        rawExcess,
         expected,
+        margin,
+        rating,
         errors,
         cleanHigh: ratedMoves >= 15 && errors === 0 && excess >= 5,
         fast,
@@ -245,7 +274,7 @@ export function evaluateFairPlay(games: ReportGame[]): FairPlayResult {
         signals.push({
             id: "accuracy",
             label: "Accuracy far above rating",
-            detail: `${highGames.length} of ${ratedGames} games scored about ${Math.round(average(highGames.map(entry => entry.excess)))} points above the expected accuracy for the player's rating.`,
+            detail: `${highGames.length} of ${ratedGames} games scored about ${Math.round(average(highGames.map(entry => entry.rawExcess)))} points above the expected accuracy for the player's rating.`,
         })
     }
 
@@ -265,8 +294,12 @@ export function evaluateFairPlay(games: ReportGame[]): FairPlayResult {
         .filter((gap): gap is number => gap !== null)
     if (gaps.length >= 2) {
         const gapMedian = median(gaps)
-        if (gapMedian >= 200 && averageExcess >= 4) {
-            raw += gapMedian >= 350 ? 20 : 10
+        const gapRatings = scored
+            .map(entry => entry.rating)
+            .filter((rating): rating is number => rating !== null)
+        const gapWeight = Math.round((gapMedian >= 350 ? 20 : gapMedian >= 200 ? 10 : 0) * gapTrust(median(gapRatings)))
+        if (averageExcess >= 4 && gapWeight >= 5) {
+            raw += gapWeight
             signals.push({
                 id: "rating-gap",
                 label: "Performance above rating",
@@ -283,20 +316,20 @@ export function evaluateFairPlay(games: ReportGame[]): FairPlayResult {
             signals.push({
                 id: "fast-games",
                 label: "High accuracy in fast games",
-                detail: `${fastGames.length} bullet and blitz games averaged ${average(fastGames.map(entry => entry.finding.game.accuracy as number)).toFixed(1)}% accuracy, about ${Math.round(fastExcess)} points above the rating level.`,
+                detail: `${fastGames.length} bullet and blitz games averaged ${average(fastGames.map(entry => entry.finding.game.accuracy as number)).toFixed(1)}% accuracy, about ${Math.round(average(fastGames.map(entry => entry.rawExcess)))} points above the rating level.`,
             })
         }
     }
 
     const defenseGames = scored.filter(entry => entry.behind.moves >= 5 && entry.behind.accuracy !== null)
     if (defenseGames.length >= 3) {
-        const defenseExcess = average(defenseGames.map(entry => (entry.behind.accuracy as number) - entry.expected))
+        const defenseExcess = average(defenseGames.map(entry => (entry.behind.accuracy as number) - entry.expected - entry.margin))
         if (defenseExcess >= 6) {
             raw += defenseExcess >= 10 ? 14 : 8
             signals.push({
                 id: "defense",
                 label: "Strong defense when behind",
-                detail: `${defenseGames.length} games averaged ${average(defenseGames.map(entry => entry.behind.accuracy as number)).toFixed(0)}% accuracy in worse positions, about ${Math.round(defenseExcess)} points above the rating level.`,
+                detail: `${defenseGames.length} games averaged ${average(defenseGames.map(entry => entry.behind.accuracy as number)).toFixed(0)}% accuracy in worse positions, about ${Math.round(average(defenseGames.map(entry => (entry.behind.accuracy as number) - entry.expected)))} points above the rating level.`,
             })
         }
     }

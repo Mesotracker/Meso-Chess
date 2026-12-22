@@ -540,6 +540,7 @@ export default function PlayerReport() {
             {status === "done" ? (
                 <ReportResults
                     summary={summary}
+                    skillGames={skillGames}
                     username={resultUsername}
                     range={resultRange}
                     rangeLabel={rangeLabel}

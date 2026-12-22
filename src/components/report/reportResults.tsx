@@ -99,6 +99,7 @@ function StatCard(props: { label: string, value: React.ReactNode, detail: string
 
 export default function ReportResults(props: {
     summary: ReportSummary,
+    skillGames: ReportGame[],
     username: string,
     range: ReportRange,
     rangeLabel: string,
@@ -111,7 +112,7 @@ export default function ReportResults(props: {
     onShowRange: () => void,
     onRetrySkipped: () => void,
 }) {
-    const { summary, username, range, rangeLabel, sliceLabel, sliceWindow, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
+    const { summary, skillGames, username, range, rangeLabel, sliceLabel, sliceWindow, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
     const { bestGame, worstGame, record } = summary
     const [colorFilter, setColorFilter] = useState<ColorFilter>("all")
     const [timeFilter, setTimeFilter] = useState("all")
@@ -381,6 +382,7 @@ export default function ReportResults(props: {
 
             <CompareSection
                 summary={summary}
+                skillGames={skillGames}
                 username={username}
                 accountGames={accountGames}
                 range={range}

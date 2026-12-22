@@ -1,9 +1,9 @@
 "use client"
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
-import type { ReportRange, ReportSummary } from "@/engine/playerReport"
-import { ReportError, summarizeReport } from "@/engine/playerReport"
-import { formatSkillIndex } from "@/engine/skillIndex"
+import type { ReportGame, ReportRange, ReportSummary } from "@/engine/playerReport"
+import { REPORT_RANGES, ReportError, summarizeReport } from "@/engine/playerReport"
+import { formatSkillIndex, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import { CompareEloChart, CompareSkillChart, COMPARE_COLORS } from "./compareCharts"
 import type { ComparePlayer } from "./compareCharts"
 import { scanReportGames } from "./reportScan"
@@ -81,8 +81,24 @@ const METRICS: { label: string, read: (summary: ReportSummary) => MetricValue }[
     { label: "Games scanned", read: gamesMetric },
 ]
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// The compare scan always uses a short recent window. All time can hold
+// hundreds of games and is never needed to compare two players.
+function defaultCompareRange(range: ReportRange): ReportRange {
+    return range === "all" ? "week" : range
+}
+
+// Only offer windows that the main report already covers.
+function compareRangeOptions(range: ReportRange) {
+    const reportDays = REPORT_RANGES.find(option => option.id === range)?.days ?? null
+    if (reportDays === null) return REPORT_RANGES.filter(option => option.id !== "all")
+    return REPORT_RANGES.filter(option => option.id !== "all" && (option.days ?? Infinity) <= reportDays)
+}
+
 export default function CompareSection(props: {
     summary: ReportSummary,
+    skillGames: ReportGame[],
     username: string,
     accountGames: number | null,
     range: ReportRange,
@@ -91,8 +107,9 @@ export default function CompareSection(props: {
     sliceLabel: string | null,
     sliceWindow: CompareSliceWindow | null,
 }) {
-    const { summary, username, accountGames, range, rangeLabel, depth, sliceLabel, sliceWindow } = props
+    const { summary, skillGames, username, accountGames, range, rangeLabel, depth, sliceLabel, sliceWindow } = props
     const [opponentName, setOpponentName] = useState("")
+    const [compareRange, setCompareRange] = useState<ReportRange>(() => defaultCompareRange(range))
     const [status, setStatus] = useState<"idle" | "scanning" | "done">("idle")
     const [message, setMessage] = useState("")
     const [progress, setProgress] = useState(0)
@@ -106,9 +123,17 @@ export default function CompareSection(props: {
     const workerRef = useRef<Worker | null>(null)
 
     const running = status === "scanning"
-    const scopeLabel = sliceLabel ?? rangeLabel
+    const compareOption = REPORT_RANGES.find(option => option.id === compareRange)
+    const compareScopeLabel = sliceLabel ?? compareOption?.label ?? rangeLabel
+    const firstScopeLabel = sliceLabel ?? rangeLabel
+    const compareDays = compareOption?.days ?? null
     const sliceStart = sliceWindow?.start ?? null
     const sliceEnd = sliceWindow?.end ?? null
+
+    // The compare window follows the main report range, but never All time.
+    useEffect(() => {
+        setCompareRange(defaultCompareRange(range))
+    }, [range])
 
     // A new main report makes an old comparison stale.
     useEffect(() => {
@@ -128,7 +153,7 @@ export default function CompareSection(props: {
         setTimeRemaining(null)
         setCurrentGame(null)
         setSavedCount(0)
-    }, [username, range, depth, sliceLabel, sliceStart, sliceEnd])
+    }, [username, range, depth, sliceLabel, sliceStart, sliceEnd, compareRange])
 
     useEffect(() => {
         return () => {
@@ -186,7 +211,7 @@ export default function CompareSection(props: {
         try {
             const result = await scanReportGames(
                 target,
-                range,
+                compareRange,
                 depth,
                 sliceWindow ? { start: sliceWindow.start, end: sliceWindow.end, label: sliceWindow.label } : null,
                 controller.signal,
@@ -208,7 +233,7 @@ export default function CompareSection(props: {
             )
 
             if (controller.signal.aborted) return
-            if (!result.games.length) throw new ReportError(`No standard games found for ${target} in ${scopeLabel}. Try another player or range.`)
+            if (!result.games.length) throw new ReportError(`No standard games found for ${target} in ${compareScopeLabel}. Try another player or window.`)
 
             setComparison({
                 username: target,
@@ -231,7 +256,22 @@ export default function CompareSection(props: {
         }
     }
 
-    const firstPlayer: ComparePlayer = useMemo(() => ({ username, summary, accountGames }), [username, summary, accountGames])
+    // The main report can cover a longer range. Cut it to the compare window
+    // so both players are judged on the same recent games. The skill lookback
+    // stays, because the skill index needs the 30 days before the window.
+    const firstSummary = useMemo(() => {
+        if (sliceWindow || compareRange === range) return summary
+        if (compareDays === null || compareDays <= 0) return summary
+
+        const cutoff = Date.now() - compareDays * DAY_MS
+        const windowGames = summary.games.filter(game => game.endTime >= cutoff)
+        const skillStart = cutoff - (SKILL_WINDOW_DAYS + compareDays + 2) * DAY_MS
+        const windowSkillGames = skillGames.filter(game => game.endTime >= skillStart)
+
+        return summarizeReport(windowGames, windowSkillGames)
+    }, [summary, skillGames, compareRange, range, compareDays, sliceWindow])
+
+    const firstPlayer: ComparePlayer = useMemo(() => ({ username, summary: firstSummary, accountGames }), [username, firstSummary, accountGames])
     const secondPlayer: ComparePlayer | null = useMemo(() => (comparison
         ? { username: comparison.username, summary: comparison.summary, accountGames: comparison.accountGames }
         : null), [comparison])
@@ -241,10 +281,10 @@ export default function CompareSection(props: {
 
         return METRICS.map(metric => ({
             label: metric.label,
-            first: metric.read(summary),
+            first: metric.read(firstSummary),
             second: metric.read(comparison.summary),
         }))
-    }, [summary, comparison])
+    }, [firstSummary, comparison])
 
     return (
         <section id="compare" className="flex flex-col gap-3 scroll-mt-4">
@@ -252,7 +292,7 @@ export default function CompareSection(props: {
                 <div className="flex flex-col gap-0.5">
                     <h2 className="font-extrabold text-lg text-foreground">Compare players</h2>
                     <p className="text-xs text-foregroundGrey leading-snug">
-                        Scan a second Chess.com player over the same range and depth. Both players share the same skill and rating charts, and their brilliant moves and accuracy sit side by side.
+                        Scan a second Chess.com player over a short recent window. Both players use the same window, depth, skill and rating charts, so their brilliant moves and accuracy sit side by side.
                     </p>
                 </div>
                 <form onSubmit={runCompare} className="flex flex-col navTop:flex-row gap-2">
@@ -279,9 +319,33 @@ export default function CompareSection(props: {
                         {running ? "Scanning…" : "Compare"}
                     </button>
                 </form>
-                <span className="text-xs text-foregroundGrey">
-                    Same range: {scopeLabel} · depth {depth}. Saved games are reused.
-                </span>
+                {sliceWindow ? (
+                    <span className="text-xs text-foregroundGrey">
+                        Compare window: {compareScopeLabel} · depth {depth}. Saved games are reused.
+                    </span>
+                ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-foregroundGrey">Compare window</span>
+                        {compareRangeOptions(range).map(option => {
+                            const selected = compareRange === option.id
+
+                            return (
+                                <button
+                                    key={option.id}
+                                    type="button"
+                                    title={option.title}
+                                    disabled={running}
+                                    aria-pressed={selected}
+                                    onClick={() => setCompareRange(option.id)}
+                                    className={`px-3 py-2 rounded-borderRoundness text-sm font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${selected ? "bg-backgroundBoxBoxHighlighted text-black" : "bg-backgroundBoxBox text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted"}`}
+                                >
+                                    {option.label}
+                                </button>
+                            )
+                        })}
+                        <span className="text-xs text-foregroundGrey">depth {depth} · saved games are reused</span>
+                    </div>
+                )}
             </div>
 
             {running ? (
@@ -327,7 +391,11 @@ export default function CompareSection(props: {
                     <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3">
                         <div className="flex flex-row flex-wrap justify-between items-baseline gap-2">
                             <h3 className="font-extrabold text-lg text-foreground break-words">{username} vs {comparison.username}</h3>
-                            <span className="text-xs text-foregroundGrey">{scopeLabel} · depth {depth}</span>
+                            <span className="text-xs text-foregroundGrey">
+                                {!sliceWindow && compareRange === range
+                                    ? `${compareScopeLabel} for both`
+                                    : `${username}: ${firstScopeLabel} · ${comparison.username}: ${compareScopeLabel}`} · depth {depth}
+                            </span>
                         </div>
                         <div className="overflow-x-auto">
                             <table className="w-full text-sm border-collapse">
