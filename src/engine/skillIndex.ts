@@ -8,9 +8,11 @@
 // Elo, wins and mean accuracy use the last SKILL_WINDOW_DAYS days. Great moves
 // and brilliants use the shorter last SKILL_BONUS_WINDOW_DAYS days. The index
 // is recalculated for every day, so old games drop out instead of compounding.
-// Many games add wins, great moves and brilliants, so the result is capped by
+// Many games add wins, great moves and brilliants, so the result is held under
 // the level that the median game Elo supports. A low-rated player who plays a
-// lot cannot reach a title band above their play.
+// lot cannot reach a title band above their play. The cap compresses the raw
+// score smoothly instead of clamping it to one value, so the trend keeps moving
+// on every day with a scored game.
 // The graph has one point for each day with a scored game. Rest days and days
 // with a score of 0 are left out, so breaks do not drop the graph to 0 and the
 // curve never holds a flat line across empty days.
@@ -125,10 +127,25 @@ export function computeSkillIndex(inputs: SkillInputs) {
     const raw = (logTerm - 7) * 6
     if (!Number.isFinite(raw)) return 0
 
-    // Stop just below the next band so the level never passes the Elo cap.
-    const ceiling = eloIndexCeiling(elo) - 0.1
+    return cappedSkillIndex(raw, elo)
+}
 
-    return Math.max(0, Math.min(raw, ceiling))
+// Hold the raw score under the top of the band that the Elo supports. Stop
+// just below the next band so the level never passes the Elo cap. Above a
+// knee, compress the excess toward the limit with a long tail, so a high-volume
+// player who sits over the cap still shows daily movement instead of one flat
+// clamped value.
+function cappedSkillIndex(raw: number, elo: number) {
+    if (raw <= 0) return 0
+
+    const limit = eloIndexCeiling(elo) - 0.1
+    const headroom = Math.min(limit * 0.6, 10)
+    const knee = limit - headroom
+
+    if (raw <= knee) return raw
+
+    const compressed = limit - headroom * Math.exp(-(raw - knee) / 30)
+    return Math.max(0, Math.min(compressed, limit))
 }
 
 export function getSkillLevelBand(index: number): SkillLevelBand {
