@@ -384,6 +384,17 @@ export function reportBookNodeBudgetForDepth(depth: number) {
     return Math.max(100, Math.round(reportNodeBudgetForDepth(depth) / 4 / 50) * 50)
 }
 
+// Puzzle sets use full move labels and best moves, but they do not need the
+// large node budgets of a single-game review. They share the report scan
+// budgets, so saved report searches can be used again in a puzzle set.
+export function puzzleNodeBudgetForDepth(depth: number) {
+    return reportNodeBudgetForDepth(depth)
+}
+
+export function puzzleBookNodeBudgetForDepth(depth: number) {
+    return reportBookNodeBudgetForDepth(depth)
+}
+
 // A report search is very small, so a claimed brilliant is checked again with
 // a larger budget before it is kept. This keeps shallow sacrifice blunders
 // out of the brilliant count without slowing down normal moves. Only brilliant
@@ -395,6 +406,10 @@ export function reportVerifyNodeBudgetForDepth(depth: number) {
     const budget = REPORT_VERIFY_NODES_AT_DEPTH_8 * Math.pow(2, (safeDepth - 8) / 3)
 
     return Math.max(1000, Math.round(budget / 500) * 500)
+}
+
+export function puzzleVerifyNodeBudgetForDepth(depth: number) {
+    return reportVerifyNodeBudgetForDepth(depth)
 }
 
 // A game review searches deeper, but its key moves also get a second check
@@ -1534,6 +1549,7 @@ export async function createReviewPool(primary: Worker, settings: EngineSettings
 export interface ParsePGNOptions {
     fullNodes?: number,
     bookNodes?: number,
+    verifyNodes?: number,
     lite?: boolean,
     reuseEngine?: boolean,
 }
@@ -1889,7 +1905,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         // review also verifies mistakes, blunders, critical errors and great
         // moves, so their labels and evals come from the stronger search.
         if (verifyCandidates.length) {
-            const verifyNodes = lite ? reportVerifyNodeBudgetForDepth(depth) : reviewVerifyNodeBudgetForDepth(depth)
+            const verifyNodes = options?.verifyNodes ?? (lite ? reportVerifyNodeBudgetForDepth(depth) : reviewVerifyNodeBudgetForDepth(depth))
 
             if (verifyNodes > fullNodes) {
                 // Each candidate asks for the position before and after it, and

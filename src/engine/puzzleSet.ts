@@ -2,7 +2,7 @@ import { Chess } from "chess.js"
 import type { Color } from "chess.js"
 import { cacheGet, cacheSet } from "./cache"
 import { getRatingLabel } from "./ratings"
-import { isSacrifice, parsePGN } from "./stockfish"
+import { isSacrifice, parsePGNWithPool, puzzleBookNodeBudgetForDepth, puzzleNodeBudgetForDepth, puzzleVerifyNodeBudgetForDepth } from "./stockfish"
 import { PIECE_VALUES } from "./tactics"
 import type { move as EngineMove, openings } from "./stockfish"
 import type { moveRating } from "./ratings"
@@ -21,6 +21,8 @@ export interface Puzzle {
     playedSan: string,
     comment: string,
     rating: moveRating,
+    // Puzzle difficulty estimate. It uses only the puzzle, not player Elo.
+    elo: number,
     gameUrl: string,
     gameDate: number,
     opponent: string,
@@ -29,7 +31,7 @@ export interface Puzzle {
     timeClass: string,
 }
 
-const PUZZLE_CACHE_VERSION = 8
+const PUZZLE_CACHE_VERSION = 9
 
 function puzzleCacheKey(url: string, depth: number) {
     return `puzzles:v${PUZZLE_CACHE_VERSION}:${depth}:${url}`
@@ -147,6 +149,68 @@ function moverHasMateInOne(entry: EngineMove, mover: Color) {
     return mateIn > 0
 }
 
+const PUZZLE_BASE_ELO: Record<PuzzleKind, number> = {
+    checkmate: 750,
+    missedCheckmate: 1050,
+    great: 1250,
+    missedGreat: 1400,
+    brilliant: 1650,
+    missedBrilliant: 1850,
+}
+
+function clampNumber(value: number, min: number, max: number) {
+    return Math.min(max, Math.max(min, value))
+}
+
+// A puzzle Elo comes from the puzzle itself: the move type, the engine score
+// and the position. It never uses the players' ratings or the game rating.
+export function estimatePuzzleElo(input: {
+    kind: PuzzleKind,
+    rating: moveRating,
+    fen: string,
+    solutionSan: string,
+    swing: number,
+}) {
+    let elo = PUZZLE_BASE_ELO[input.kind]
+
+    if (input.rating === "genius") elo += 150
+    else if (input.rating === "tacticalBrilliant") elo += 50
+
+    // A bigger engine swing means a sharper tactic.
+    const swing = Number.isFinite(input.swing) ? clampNumber(input.swing, 0, 4) : 0
+    elo += Math.round(swing * 35)
+
+    try {
+        const chess = new Chess(input.fen)
+        const legalMoves = chess.moves().length
+        const candidate = chess.moves({ verbose: true }).find(move => move.san === input.solutionSan)
+
+        // More legal moves give more ways to go wrong.
+        elo += clampNumber(Math.round((legalMoves - 8) * 14), -200, 300)
+
+        if (candidate) {
+            const after = new Chess(candidate.after)
+            const check = after.isCheck()
+            const capture = Boolean(candidate.captured)
+
+            // Forcing and capturing moves are easier to find than quiet moves.
+            if (check) elo -= 100
+            else if (capture) elo -= 60
+            else if (!candidate.promotion) elo += 150
+
+            if (isSacrifice(candidate)) elo += 200
+        }
+
+        const pieceCount = chess.board().flat().filter(Boolean).length
+        if (pieceCount <= 8) elo -= 75
+        else if (pieceCount >= 26) elo += 40
+    } catch {
+        // Keep the base estimate when the position cannot be read.
+    }
+
+    return Math.round(clampNumber(elo, 400, 2800) / 25) * 25
+}
+
 function playerResult(game: ReportGamePreview, side: Color): "win" | "loss" | "draw" {
     const own = side === "w" ? game.white : game.black
     const other = side === "w" ? game.black : game.white
@@ -157,7 +221,7 @@ function playerResult(game: ReportGamePreview, side: Color): "win" | "loss" | "d
 }
 
 export async function analyzeGamePuzzles(
-    worker: Worker,
+    workers: Worker[],
     game: ReportGamePreview,
     username: string,
     depth: number,
@@ -170,7 +234,23 @@ export async function analyzeGamePuzzles(
     const opponent = playerColor === "w" ? game.black.name : game.white.name
     const result = playerResult(game, playerColor)
 
-    const { moves } = await parsePGN(worker, game.pgn, depth, openings, percent => onProgress?.(percent), signal)
+    // The pool runs several positions at once. The smaller puzzle node budget
+    // and the shared position cache keep a scan fast.
+    const { moves } = await parsePGNWithPool(
+        workers,
+        game.pgn,
+        depth,
+        openings,
+        percent => onProgress?.(percent),
+        signal,
+        undefined,
+        {
+            fullNodes: puzzleNodeBudgetForDepth(depth),
+            bookNodes: puzzleBookNodeBudgetForDepth(depth),
+            verifyNodes: puzzleVerifyNodeBudgetForDepth(depth),
+            reuseEngine: true,
+        }
+    )
     const puzzles: Puzzle[] = []
 
     // moves[0] is the starting position. Every later entry is the position
@@ -188,6 +268,8 @@ export async function analyzeGamePuzzles(
 
         const moveNumber = Math.ceil(index / 2)
         const bestSan = before.bestMoveSan
+        const beforeEval = moverEval(before, mover)
+        const playedEval = moverEval(played, mover)
         const foundMate = isCheckmateMove(before.fen, playedSan)
         const missedMate = Boolean(
             bestSan
@@ -219,8 +301,8 @@ export async function analyzeGamePuzzles(
             rating = "great"
             comment = played.comment || `You found the great move ${playedSan}.`
         } else if (bestSan && !sameMove(before, played)) {
-            const beforePawns = moverEval(before, mover)
-            const afterPawns = moverEval(played, mover)
+            const beforePawns = beforeEval
+            const afterPawns = playedEval
             const loss = beforePawns !== null && afterPawns !== null ? beforePawns - afterPawns : 0
             const alreadyLost = beforePawns !== null && beforePawns <= -2
             const playedRating = played.moveRating
@@ -257,6 +339,11 @@ export async function analyzeGamePuzzles(
 
         if (!kind) continue
 
+        const missed = isMissedPuzzle(kind)
+        const swing = beforeEval !== null && playedEval !== null
+            ? Math.max(0, missed ? beforeEval - playedEval : playedEval - beforeEval)
+            : 0
+
         puzzles.push({
             id: `${game.url}-${index}-${kind}`,
             kind,
@@ -268,6 +355,7 @@ export async function analyzeGamePuzzles(
             playedSan,
             comment,
             rating,
+            elo: estimatePuzzleElo({ kind, rating, fen: before.fen, solutionSan, swing }),
             gameUrl: game.url,
             gameDate: game.endTime,
             opponent,

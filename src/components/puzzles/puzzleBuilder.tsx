@@ -16,8 +16,8 @@ import {
 import type { ReportGamePreview } from "@/engine/playerReport"
 import { analyzeGamePuzzles, getCachedPuzzles, getPuzzleLabel, isCheckmatePuzzle, isMissedPuzzle, saveCachedPuzzles } from "@/engine/puzzleSet"
 import type { Puzzle } from "@/engine/puzzleSet"
-import { prepareStockfish } from "@/engine/stockfish"
-import { getAproxMemory } from "@/engine/wasmChecks"
+import { createReviewPool, getEngineSettings, prepareStockfish } from "@/engine/stockfish"
+import type { ReviewWorkerPool } from "@/engine/stockfish"
 import PuzzleBoard from "./puzzleBoard"
 
 const PUZZLE_GAME_LIMIT = 10
@@ -174,6 +174,7 @@ export default function PuzzleBuilder() {
 
     const abortRef = useRef<AbortController | null>(null)
     const workerRef = useRef<Worker | null>(null)
+    const poolRef = useRef<ReviewWorkerPool | null>(null)
 
     const running = status === "fetching" || status === "starting" || status === "scanning"
     const timeClassOptions = useMemo(() => Array.from(new Set(puzzles.map(puzzle => puzzle.timeClass))).sort(), [puzzles])
@@ -206,6 +207,11 @@ export default function PuzzleBuilder() {
     useEffect(() => {
         return () => {
             abortRef.current?.abort()
+            try {
+                poolRef.current?.close()
+            } catch {
+                // The pool may already be gone.
+            }
             workerRef.current?.terminate()
         }
     }, [])
@@ -218,12 +224,12 @@ export default function PuzzleBuilder() {
     function cancelBuild() {
         abortRef.current?.abort()
 
-        const worker = workerRef.current
-        if (!worker) return
-
-        try {
-            worker.postMessage("stop")
-        } catch { }
+        const workers = poolRef.current?.workers ?? (workerRef.current ? [workerRef.current] : [])
+        for (const worker of workers) {
+            try {
+                worker.postMessage("stop")
+            } catch { }
+        }
     }
 
     function changeFilter(nextFilter: PuzzleFilter) {
@@ -290,6 +296,7 @@ export default function PuzzleBuilder() {
         abortRef.current = controller
 
         let worker: Worker | null = null
+        let pool: ReviewWorkerPool | null = null
         let skipped = 0
         let scanned = 0
         let savedCount = 0
@@ -331,11 +338,25 @@ export default function PuzzleBuilder() {
                 setStatus("starting")
                 setMessage("Loading the analysis engine…")
 
-                worker = createReportEngine()
-                workerRef.current = worker
+                const created = createReportEngine()
+                worker = created
+                workerRef.current = created
 
-                const hash = Math.min(64, Math.max(16, Math.floor(getAproxMemory() / 16)))
-                await withTimeout(prepareStockfish(worker, 1, hash), ENGINE_TIMEOUT)
+                const settings = getEngineSettings()
+                const cores = navigator.hardwareConcurrency ?? 1
+                const threads = Math.max(1, Math.min(cores, settings.isMobile ? 2 : 3))
+                await withTimeout(prepareStockfish(created, threads, settings.hash), ENGINE_TIMEOUT)
+
+                if (controller.signal.aborted) throw new ReportError("Puzzle build cancelled.")
+
+                // The pool runs many small searches at the same time on
+                // single-threaded workers, so a game scans much faster.
+                const createdPool = await withTimeout(
+                    createReviewPool(created, settings, controller.signal, settings.isMobile ? 3 : 4, true),
+                    ENGINE_TIMEOUT
+                )
+                pool = createdPool
+                poolRef.current = createdPool
 
                 if (controller.signal.aborted) throw new ReportError("Puzzle build cancelled.")
 
@@ -374,12 +395,12 @@ export default function PuzzleBuilder() {
                     } else {
                         await ensureEngine()
 
-                        const engine = worker as Worker | null
+                        const activePool = pool as ReviewWorkerPool | null
                         const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
-                        if (!engine || !book) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
+                        if (!activePool || !book) throw new ReportError("The analysis engine did not start. Reload the page and try again.")
 
                         found = await analyzeGamePuzzles(
-                            engine,
+                            activePool.workers,
                             game,
                             player,
                             scanDepth,
@@ -440,7 +461,17 @@ export default function PuzzleBuilder() {
         } finally {
             setCurrentGame(null)
             abortRef.current = null
+            poolRef.current = null
             workerRef.current = null
+
+            const activePool = pool as ReviewWorkerPool | null
+            if (activePool) {
+                try {
+                    activePool.close()
+                } catch {
+                    // The pool may already be gone.
+                }
+            }
 
             const activeWorker = worker as Worker | null
             if (activeWorker) {
@@ -731,7 +762,8 @@ export default function PuzzleBuilder() {
                                                 Puzzle {safeIndex + 1} of {filtered.length}
                                             </h3>
                                             <p className="text-sm text-foregroundGrey">
-                                                {activePuzzle.side === "w" ? "White" : "Black"} to move · Move {activePuzzle.moveNumber} · {capitalize(activePuzzle.timeClass)} · from a {activePuzzle.gameResult}
+                                                {activePuzzle.side === "w" ? "White" : "Black"} to move · Move {activePuzzle.moveNumber} ·{" "}
+                                                <span title="Estimated from the puzzle only, not from player ratings or the game rating.">Puzzle Elo ~{activePuzzle.elo}</span> · {capitalize(activePuzzle.timeClass)} · from a {activePuzzle.gameResult}
                                                 {solved[activePuzzle.id] ? <span className="font-bold text-winGreen"> · solved</span> : ""}
                                             </p>
                                         </div>
@@ -787,7 +819,7 @@ export default function PuzzleBuilder() {
                                     <span className={isMissedPuzzle(puzzle.kind) ? "text-highlightTerminalBrilliant" : puzzle.kind === "great" ? "text-highlightGreat" : "text-highlightGenius"}>
                                         {getPuzzleLabel(puzzle.kind)}
                                     </span>{" "}
-                                    <span className="text-foregroundGrey">· move {puzzle.moveNumber}{solved[puzzle.id] ? " · solved" : ""}</span>
+                                    <span className="text-foregroundGrey">· move {puzzle.moveNumber} · ~{puzzle.elo}{solved[puzzle.id] ? " · solved" : ""}</span>
                                 </button>
                             ))}
                         </div>
@@ -801,6 +833,11 @@ export default function PuzzleBuilder() {
                             are immediate mates; missed checkmates are mate-in-one chances that the player did not play. The engine
                             scans at depth {resultDepth}, so a low depth can miss or mislabel a tactic. Treat the set as training, not
                             as a full review.
+                        </p>
+                        <p className="text-xs text-foregroundGrey leading-relaxed">
+                            Each puzzle also has a puzzle Elo. It is an estimate from the puzzle itself: the move type, the engine
+                            score, the number of legal moves and the position. It does not use the players&apos; ratings or the game
+                            rating.
                         </p>
                     </div>
                 </>
