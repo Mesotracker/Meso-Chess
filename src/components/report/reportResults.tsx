@@ -302,6 +302,7 @@ export default function ReportResults(props: {
                                     ))}
                                 </div>
                                 <p className="text-xs text-foregroundGrey leading-snug">{summary.skill.level.description}</p>
+                                <p className="text-[11px] text-foregroundGrey leading-snug">The median game Elo caps the level, so many games cannot push a low-rated player into a title band.</p>
                             </>
                         ) : (
                             <div className="h-[150px] bg-evaluationBarBlack rounded-borderRoundness flex items-center justify-center text-sm text-foregroundGrey text-center px-4">
