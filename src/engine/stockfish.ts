@@ -397,6 +397,13 @@ export function reportVerifyNodeBudgetForDepth(depth: number) {
     return Math.max(1000, Math.round(budget / 500) * 500)
 }
 
+// A game review searches deeper, but its key moves also get a second check
+// with twice the nodes. The extra work only covers brilliants, sacrifices
+// and key errors, so most moves keep the fast budget.
+function reviewVerifyNodeBudgetForDepth(depth: number) {
+    return Math.max(2000, Math.round((nodeBudgetForDepth(depth) * 2) / 1000) * 1000)
+}
+
 async function setHashValue(stockfish: Worker, hash: number) {
     let lastHash = hash
 
@@ -479,29 +486,24 @@ export function deformatSquare(square: square) {
     return `${letters[square.col]}${square.row + 1}`
 }
 
-function formatMove(evaluation: string) {
-    const line = evaluation.split('\n').filter(line => line.startsWith('bestmove'))[0]
-    const move = line?.split(/\s+/)[1]
-    if (move === '(none)') return { }
+// Only the score and the best move are needed from engine output. Matching
+// those two fields directly is much cheaper than splitting every long info
+// line (depth, nodes, PV moves) while a review runs.
+const SCORE_PATTERN = /\bscore (cp|mate) (-?\d+)/
 
-    const movement = move ? [move.slice(0, 2), move.slice(2, 4)].map(square => {
+function parseBestMoveLine(line: string) {
+    const move = line.split(/\s+/)[1]
+    if (!move || move === '(none)') return { }
+
+    const movement = [move.slice(0, 2), move.slice(2, 4)].map(square => {
         const { col, row } = formatSquare(square)
 
         return { col, row }
-    }) : undefined
+    })
 
-    const coronation = move ? move[4] as PieceSymbol : undefined
+    const coronation = move[4] as PieceSymbol | undefined
 
     return { movement, coronation }
-}
-
-function formatStaticEval(evaluation: string) {
-    const line = evaluation.split('\n').filter(line => line.startsWith('info')).pop()
-    const fields = line?.split(/\s+/)
-
-    const staticEval = fields?.slice(fields?.indexOf('score') + 1, fields.indexOf('nodes'))
-
-    return staticEval
 }
 
 async function getBestMove(program: Worker, nodes: number, signal: AbortSignal): Promise<{ bestMove: square[], coronation?: PieceSymbol, staticEval: string[] }> {
@@ -515,22 +517,35 @@ async function getBestMove(program: Worker, nodes: number, signal: AbortSignal):
         }
 
         function readMessage(e: MessageEvent) {
-            const line = e.data
+            const data = e.data
+            if (typeof data !== "string") return
 
-            const { movement: bestMove, coronation } = formatMove(line)
-            staticEval = formatStaticEval(line) ?? staticEval
+            const lines = data.indexOf("\n") >= 0 ? data.split("\n") : [data]
 
-            if (bestMove) {
+            for (const rawLine of lines) {
+                const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine
+
+                if (line.startsWith("info")) {
+                    const match = SCORE_PATTERN.exec(line)
+                    if (match) staticEval = [match[1], match[2]]
+                    continue
+                }
+
+                if (!line.startsWith("bestmove")) continue
+
+                const { movement: bestMove, coronation } = parseBestMoveLine(line)
+
+                // Terminal positions have no legal move, so Stockfish answers
+                // "bestmove (none)". Resolve instead of waiting forever.
+                if (!bestMove) {
+                    cleanUp()
+                    resolve({ bestMove: [], coronation: undefined, staticEval })
+                    return
+                }
+
                 cleanUp()
                 resolve({ bestMove, coronation, staticEval })
                 return
-            }
-
-            // Terminal positions have no legal move, so Stockfish answers
-            // "bestmove (none)". Resolve instead of waiting forever.
-            if (typeof line === "string" && line.startsWith("bestmove")) {
-                cleanUp()
-                resolve({ bestMove: [], coronation: undefined, staticEval })
             }
         }
 
@@ -1401,11 +1416,11 @@ export async function createReviewPool(primary: Worker, settings: EngineSettings
     if (!wasmSupported()) poolSize = 1
     if (poolSize <= 1) return { workers: [primary], close: () => { } }
 
-    // With shared memory threads the main engine already uses several cores,
-    // and one node-limited search keeps all of them busy. Extra workers would
-    // only load more copies of the engine without adding speed. Batch scans
-    // with many tiny searches are different: separate workers run several
-    // positions at once and avoid thread sync cost on every search.
+    // A game review or a batch scan runs many small node-limited searches.
+    // Separate single-threaded workers run several positions at once and
+    // avoid thread sync cost on every search, so those callers pass
+    // preferWorkers. Only callers that search one position keep the plain
+    // multi-threaded engine.
     if (wasmThreadsSupported() && !preferWorkers) return { workers: [primary], close: () => { } }
 
     const helperHash = settings.isMobile ? 16 : 32
@@ -1764,6 +1779,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             move: Move,
             previousMove?: Move,
             shallowBrilliant: boolean,
+            sacrifice: boolean,
             previousStaticEvals: string[][],
             previousSacrifice: boolean,
         }
@@ -1813,34 +1829,38 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             moves.push(entry)
             onMove?.(entry, moves.length - 1, totalMoves + 1)
 
-            if (lite) {
-                const shallowBrilliant = Boolean(entry.moveRating && isBrilliantRating(entry.moveRating))
-                const afterScore = brilliantScoreForMover(search?.staticEval ?? [], invertColor(rawMove.color), rawMove.color)
-                const beforeEval = previousStaticEvals[0] ?? []
-                const beforeScore = brilliantScoreForMover(beforeEval, rawMove.color, rawMove.color)
-                const beforeNotWinning = beforeEval[0] === 'mate' || beforeScore < BRILLIANT_CANDIDATE_MAX_EVAL_BEFORE
-                const notBookOrForced = entry.moveRating !== 'book' && entry.moveRating !== 'forced' && !slots[index].terminal
-                // The light search often picks the wrong best move, so a sound
-                // sacrifice can miss the brilliant limits there. Send every
-                // plausible sacrifice to the larger verification search and
-                // let the stronger evaluation and best move decide.
-                const possibleSacrifice = !shallowBrilliant
-                    && notBookOrForced
-                    && !rawMove.promotion
-                    && afterScore >= BRILLIANT_CANDIDATE_MIN_EVAL
-                    && beforeNotWinning
-                    && materialBalance(rawMove.before, rawMove.color) < BRILLIANT_MAX_MATERIAL_BEFORE
-                    && isSacrifice(rawMove)
-                if (shallowBrilliant || possibleSacrifice) {
-                    verifyCandidates.push({
-                        index: moves.length - 1,
-                        move: rawMove,
-                        previousMove: previousRawMove,
-                        shallowBrilliant,
-                        previousStaticEvals: previousStaticEvals.slice(0, 4),
-                        previousSacrifice,
-                    })
-                }
+            const shallowBrilliant = Boolean(entry.moveRating && isBrilliantRating(entry.moveRating))
+            const afterScore = brilliantScoreForMover(search?.staticEval ?? [], invertColor(rawMove.color), rawMove.color)
+            const beforeEval = previousStaticEvals[0] ?? []
+            const beforeScore = brilliantScoreForMover(beforeEval, rawMove.color, rawMove.color)
+            const beforeNotWinning = beforeEval[0] === 'mate' || beforeScore < BRILLIANT_CANDIDATE_MAX_EVAL_BEFORE
+            const notBookOrForced = entry.moveRating !== 'book' && entry.moveRating !== 'forced' && !slots[index].terminal
+            // A shallow search often picks the wrong best move, so a sound
+            // sacrifice can miss the brilliant limits there. Send every
+            // plausible sacrifice to the larger verification search and let
+            // the stronger evaluation and best move decide.
+            const sacrificeCandidate = notBookOrForced
+                && !rawMove.promotion
+                && afterScore >= BRILLIANT_CANDIDATE_MIN_EVAL
+                && beforeNotWinning
+                && materialBalance(rawMove.before, rawMove.color) < BRILLIANT_MAX_MATERIAL_BEFORE
+            const movedSacrifice = lite ? (sacrificeCandidate && isSacrifice(rawMove)) : Boolean(entry.sacrifice)
+            const possibleSacrifice = !shallowBrilliant && sacrificeCandidate && movedSacrifice
+            // A full review also re-checks the moves that carry the key labels
+            // (mistakes, blunders, critical errors and great moves), so a
+            // shallow miss cannot fix or spoil a turning point.
+            const keyReviewMove = !lite && (entry.moveRating === 'critical' || entry.moveRating === 'blunder' || entry.moveRating === 'mistake' || entry.moveRating === 'great')
+
+            if (shallowBrilliant || possibleSacrifice || keyReviewMove) {
+                verifyCandidates.push({
+                    index: moves.length - 1,
+                    move: rawMove,
+                    previousMove: previousRawMove,
+                    shallowBrilliant,
+                    sacrifice: movedSacrifice,
+                    previousStaticEvals: previousStaticEvals.slice(0, 4),
+                    previousSacrifice,
+                })
             }
 
             previousStaticEvals = entry.previousStaticEvals ?? previousStaticEvals
@@ -1864,11 +1884,12 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         if (failure) throw failure
         if (signal.aborted) throw new Error('canceled')
 
-        // Report scans use a very small node budget. Check every claimed
-        // brilliant and plausible sacrifice again with a larger search before
-        // the results enter the report. Normal moves keep the fast scan.
-        if (lite && verifyCandidates.length) {
-            const verifyNodes = reportVerifyNodeBudgetForDepth(depth)
+        // Check the key moves again with a larger search before the results
+        // are saved. Report scans verify brilliants and sacrifices. A full
+        // review also verifies mistakes, blunders, critical errors and great
+        // moves, so their labels and evals come from the stronger search.
+        if (verifyCandidates.length) {
+            const verifyNodes = lite ? reportVerifyNodeBudgetForDepth(depth) : reviewVerifyNodeBudgetForDepth(depth)
 
             if (verifyNodes > fullNodes) {
                 // Each candidate asks for the position before and after it, and
@@ -1940,30 +1961,38 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                     const after = verified.get(candidate.move.after) ?? { bestMove: [], staticEval: [] }
                     const beforeEval = before.staticEval.length ? before.staticEval : ["cp", "0"]
                     const afterEval = after.staticEval.length ? after.staticEval : ["cp", "0"]
+                    const beforeBestMoveSan = lite || !before.bestMove.length
+                        ? undefined
+                        : moveToSan(before.bestMove, before.bestMoveCoronation, candidate.move.before)
                     const checked = getMoveRating(
                         afterEval,
                         [beforeEval, ...candidate.previousStaticEvals.slice(1)],
                         isBestBySquares(candidate.move, before.bestMove),
                         candidate.move.after,
                         candidate.move.color,
-                        null,
+                        candidate.sacrifice,
                         candidate.previousSacrifice,
                         openings,
                         candidate.move,
                         lite,
                         candidate.previousMove,
                         before.bestMove,
-                        undefined,
+                        beforeBestMoveSan,
                     )
                     const verifiedMove = moves[candidate.index]
                     if (!verifiedMove) continue
 
-                    const nowBrilliant = isBrilliantRating(checked.moveRating)
-                    const wasBrilliant = Boolean(verifiedMove.moveRating && isBrilliantRating(verifiedMove.moveRating))
-                    // Verified candidates only change when the larger search
-                    // finds or removes a brilliant.
-                    if (nowBrilliant || wasBrilliant) {
+                    if (lite) {
+                        const nowBrilliant = isBrilliantRating(checked.moveRating)
+                        const wasBrilliant = Boolean(verifiedMove.moveRating && isBrilliantRating(verifiedMove.moveRating))
+                        // Report candidates only change when the larger search
+                        // finds or removes a brilliant.
+                        if (nowBrilliant || wasBrilliant) {
+                            verifiedMove.moveRating = checked.moveRating
+                        }
+                    } else {
                         verifiedMove.moveRating = checked.moveRating
+                        if (checked.comment) verifiedMove.comment = checked.comment
                     }
                     verifiedMove.verified = true
 

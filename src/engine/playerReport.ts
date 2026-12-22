@@ -374,7 +374,7 @@ function archiveMonthKey(archiveUrl: string) {
     return `${year}-${`${month}`.padStart(2, "0")}`
 }
 
-async function fetchReportArchives(player: string, signal: AbortSignal): Promise<ReportArchive[]> {
+export async function fetchReportArchives(player: string, signal: AbortSignal): Promise<ReportArchive[]> {
     const response = await fetchJsonCached<{ archives: string[] }>(`${CHESS_COM_API}/player/${encodeURIComponent(player)}/games/archives`, signal)
     const urls = Array.isArray(response.archives) ? response.archives : []
     const archives: ReportArchive[] = []

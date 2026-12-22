@@ -481,7 +481,10 @@ export default function Game() {
                 return
             }
 
-            pool = await createReviewPool(stockfish, getEngineSettings(), signal)
+            // Run the positions on separate single-threaded workers, like the
+            // report scan. Parallel tiny searches finish a review faster than
+            // one multi-threaded engine that syncs its threads on every move.
+            pool = await createReviewPool(stockfish, getEngineSettings(), signal, undefined, true)
             if (signal.aborted) throw new Error('canceled')
 
             let lastStepUpdate = 0

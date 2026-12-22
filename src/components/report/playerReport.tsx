@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
+    fetchReportArchives,
     fetchReportMonthDayCounts,
     reportDayFromKey,
     REPORT_RANGES,
@@ -91,6 +92,8 @@ export default function PlayerReport() {
     const [calendarLoaded, setCalendarLoaded] = useState<Record<string, boolean>>({})
     const [calendarLoadingMonth, setCalendarLoadingMonth] = useState<string | null>(null)
     const [calendarFailedMonth, setCalendarFailedMonth] = useState<string | null>(null)
+    const [calendarPlayer, setCalendarPlayer] = useState("")
+    const [calendarOpening, setCalendarOpening] = useState(false)
     const [activeSlice, setActiveSlice] = useState<ReportSlice | null>(null)
     const [savedCount, setSavedCount] = useState(0)
     const [priorRatedGames, setPriorRatedGames] = useState<number | null>(null)
@@ -101,6 +104,9 @@ export default function PlayerReport() {
     const rangeScanRef = useRef<RangeScan | null>(null)
     const calendarAbortRef = useRef<AbortController | null>(null)
     const calendarRequestRef = useRef<string | null>(null)
+    const calendarArchivesAbortRef = useRef<AbortController | null>(null)
+    const calendarSectionRef = useRef<HTMLDivElement | null>(null)
+    const scrollToCalendarRef = useRef(false)
 
     const running = status === "fetching" || status === "starting" || status === "analyzing"
     const summary = useMemo(() => summarizeReport(games, skillGames), [games, skillGames])
@@ -141,6 +147,59 @@ export default function PlayerReport() {
             })
     }, [calendarArchives])
 
+    // Load the player's months before any scan, so the calendar is ready from
+    // the form. A day or week picked there scans only that window.
+    async function openCalendar() {
+        if (running || calendarOpening) return
+
+        const player = username.trim()
+        if (!player) {
+            setError("Enter a Chess.com username.")
+            return
+        }
+
+        calendarArchivesAbortRef.current?.abort()
+        const controller = new AbortController()
+        calendarArchivesAbortRef.current = controller
+        setCalendarOpening(true)
+        setError(null)
+
+        try {
+            const archives = await fetchReportArchives(player, controller.signal)
+            if (controller.signal.aborted) return
+
+            if (!archives.length) {
+                setError(`Chess.com has no game archives for ${player}. Check the username and try again.`)
+                return
+            }
+
+            calendarAbortRef.current?.abort()
+            calendarRequestRef.current = null
+            setCalendarPlayer(player)
+            setCalendarArchives(archives)
+            setCalendarCounts({})
+            setCalendarLoaded({})
+            setCalendarLoadingMonth(null)
+            setCalendarFailedMonth(null)
+            localStorage.setItem("reportUsername", player)
+            scrollToCalendarRef.current = true
+        } catch (calendarError) {
+            if (controller.signal.aborted) return
+            setError(calendarError instanceof ReportError ? calendarError.message : "The game calendar could not be loaded. Try again in a moment.")
+        } finally {
+            if (calendarArchivesAbortRef.current === controller) {
+                calendarArchivesAbortRef.current = null
+                setCalendarOpening(false)
+            }
+        }
+    }
+
+    useEffect(() => {
+        if (!scrollToCalendarRef.current || !calendarArchives.length) return
+        scrollToCalendarRef.current = false
+        calendarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }, [calendarArchives])
+
     useEffect(() => {
         const savedUsername = localStorage.getItem("reportUsername")
         if (savedUsername) setUsername(savedUsername)
@@ -158,6 +217,7 @@ export default function PlayerReport() {
         return () => {
             abortRef.current?.abort()
             calendarAbortRef.current?.abort()
+            calendarArchivesAbortRef.current?.abort()
             workerRef.current?.terminate()
         }
     }, [])
@@ -199,13 +259,19 @@ export default function PlayerReport() {
         if (!slice) {
             localStorage.setItem("reportUsername", player)
             rangeScanRef.current = null
-            calendarAbortRef.current?.abort()
-            calendarRequestRef.current = null
-            setCalendarArchives([])
-            setCalendarCounts({})
-            setCalendarLoaded({})
-            setCalendarLoadingMonth(null)
-            setCalendarFailedMonth(null)
+
+            // Keep the calendar when it already shows this player. Another
+            // player's calendar is cleared so stale days cannot be picked.
+            if (calendarPlayer !== player) {
+                calendarAbortRef.current?.abort()
+                calendarRequestRef.current = null
+                setCalendarPlayer("")
+                setCalendarArchives([])
+                setCalendarCounts({})
+                setCalendarLoaded({})
+                setCalendarLoadingMonth(null)
+                setCalendarFailedMonth(null)
+            }
         }
 
         setResultUsername(player)
@@ -262,7 +328,10 @@ export default function PlayerReport() {
                 }
             )
 
-            if (!slice) setCalendarArchives(result.archives)
+            if (!slice) {
+                setCalendarPlayer(player)
+                setCalendarArchives(result.archives)
+            }
 
             if (!result.games.length) {
                 localStorage.removeItem(LAST_SCAN_KEY)
@@ -310,11 +379,11 @@ export default function PlayerReport() {
     }
 
     function analyzeDay(key: string) {
-        if (running || !resultUsername) return
+        if (running || !calendarPlayer) return
 
         const day = reportDayFromKey(key)
 
-        void startReport(resultUsername, resultRange, {
+        void startReport(calendarPlayer, resultRange, {
             start: day.start,
             end: day.end,
             label: formatReportDayKey(key),
@@ -324,14 +393,14 @@ export default function PlayerReport() {
     }
 
     function analyzeWeek(weekStart: string) {
-        if (running || !resultUsername) return
+        if (running || !calendarPlayer) return
 
         const start = reportDayFromKey(weekStart).start
         const endDate = new Date(start)
         endDate.setDate(endDate.getDate() + 7)
         const end = endDate.getTime()
 
-        void startReport(resultUsername, resultRange, {
+        void startReport(calendarPlayer, resultRange, {
             start,
             end,
             label: formatWeekLabel(start, end),
@@ -399,13 +468,25 @@ export default function PlayerReport() {
                             className="w-full h-14 px-4 flex items-center transition-colors text-lg font-bold rounded-borderRoundness border-border hover:border-borderHighlighted focus:border-borderHighlighted border-solid border-[1px] bg-backgroundBoxBox outline-none placeholder:text-placeholder placeholder:font-normal disabled:opacity-60"
                         />
                     </div>
-                    <button
-                        type="submit"
-                        disabled={running}
-                        className="h-14 px-6 rounded-borderRoundness text-lg font-extrabold bg-backgroundBoxBoxHighlighted hover:bg-backgroundBoxBoxHighlightedHover transition-colors disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
-                    >
-                        {running ? "Scanning…" : "Build report"}
-                    </button>
+                    <div className="flex flex-row gap-2">
+                        <button
+                            type="button"
+                            onClick={() => void openCalendar()}
+                            disabled={running || calendarOpening}
+                            aria-pressed={calendarMonths.length > 0}
+                            title="See the player's games by day or week before you build a report"
+                            className={`h-14 px-5 rounded-borderRoundness text-lg font-extrabold transition-colors disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap ${calendarMonths.length > 0 ? "bg-backgroundBoxBoxHighlighted text-black hover:bg-backgroundBoxBoxHighlightedHover" : "bg-backgroundBoxBox text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted"}`}
+                        >
+                            {calendarOpening ? "Loading calendar…" : "Game calendar"}
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={running}
+                            className="h-14 px-6 rounded-borderRoundness text-lg font-extrabold bg-backgroundBoxBoxHighlighted hover:bg-backgroundBoxBoxHighlightedHover transition-colors disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+                        >
+                            {running ? "Scanning…" : "Build report"}
+                        </button>
+                    </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -435,6 +516,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
+                    The Game calendar button loads the player&apos;s months before a scan, so you can pick a day or a week first.
                     The skill index always uses the last {SKILL_WINDOW_DAYS} days, so games before the range are scanned when the index needs them.
                     A repeat range or a calendar day from an earlier scan is not searched again.
                 </p>
@@ -522,19 +604,21 @@ export default function PlayerReport() {
             ) : ""}
 
             {calendarMonths.length > 0 ? (
-                <ReportCalendar
-                    months={calendarMonths}
-                    counts={calendarCounts}
-                    loadedMonths={calendarLoaded}
-                    loadingMonth={calendarLoadingMonth}
-                    failedMonth={calendarFailedMonth}
-                    onLoadMonth={loadCalendarMonth}
-                    selectedDay={activeSlice?.dayKey ?? null}
-                    selectedWeekStart={activeSlice?.weekStart ?? null}
-                    onSelectDay={analyzeDay}
-                    onSelectWeek={analyzeWeek}
-                    busy={running}
-                />
+                <div ref={calendarSectionRef} className="scroll-mt-4">
+                    <ReportCalendar
+                        months={calendarMonths}
+                        counts={calendarCounts}
+                        loadedMonths={calendarLoaded}
+                        loadingMonth={calendarLoadingMonth}
+                        failedMonth={calendarFailedMonth}
+                        onLoadMonth={loadCalendarMonth}
+                        selectedDay={activeSlice?.dayKey ?? null}
+                        selectedWeekStart={activeSlice?.weekStart ?? null}
+                        onSelectDay={analyzeDay}
+                        onSelectWeek={analyzeWeek}
+                        busy={running}
+                    />
+                </div>
             ) : ""}
 
             {status === "done" ? (
