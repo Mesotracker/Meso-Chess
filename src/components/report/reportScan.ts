@@ -316,7 +316,7 @@ export async function scanReportGames(
             })
 
             try {
-                const cached = await getCachedReportGame(game.url, depth)
+                const cached = await getCachedReportGame(game.url, depth, player)
                 if (signal.aborted) throw new ReportError("Report cancelled.")
 
                 if (cached) {

@@ -406,6 +406,16 @@ function isStandardGame(game: ChessComGame) {
     return game.rules === "chess" && Boolean(game.pgn) && Boolean(game.white?.username) && Boolean(game.black?.username)
 }
 
+// Exactly one side must be the requested player. This drops self-games and
+// stray archive entries that would otherwise show the player as their own
+// opponent.
+function isPlayerGame(game: ChessComGame, username: string) {
+    const player = username.trim().toLowerCase()
+    const white = game.white.username.trim().toLowerCase() === player
+    const black = game.black.username.trim().toLowerCase() === player
+    return white !== black
+}
+
 function getResult(game: ChessComGame, color: "w" | "b"): "win" | "loss" | "draw" {
     const player = color === "w" ? game.white : game.black
     const opponent = color === "w" ? game.black : game.white
@@ -447,7 +457,7 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
         const monthGames = Array.isArray(archive.games) ? archive.games : []
 
         for (const game of monthGames) {
-            if (!isStandardGame(game)) continue
+            if (!isStandardGame(game) || !isPlayerGame(game, player)) continue
 
             const ended = game.end_time * 1000
             if (ended < windowStart || ended >= windowEnd) continue
@@ -482,7 +492,7 @@ export async function fetchRecentFullReportGames(username: string, limit: number
 
         const archive = await fetchJsonCached<{ games: ChessComGame[] }>(archives[i].url, signal)
         const monthGames = (Array.isArray(archive.games) ? archive.games : [])
-            .filter(isStandardGame)
+            .filter(game => isStandardGame(game) && isPlayerGame(game, player))
             .sort((a, b) => b.end_time - a.end_time)
 
         for (const game of monthGames) {
@@ -605,7 +615,7 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
-export const REPORT_ANALYSIS_VERSION = 12
+export const REPORT_ANALYSIS_VERSION = 13
 
 // How much to trust one game's accuracy. Short games and light scans are
 // noisy, and a move that was checked again with a larger search is a stronger
@@ -622,13 +632,19 @@ export function accuracyConfidence(ratedMoves: number, depth: number, verifiedMo
     return score >= 5 ? "high" : score >= 3 ? "medium" : "low"
 }
 
-function reportGameCacheKey(url: string, depth: number) {
-    return `report-game:v${REPORT_ANALYSIS_VERSION}:${depth}:${url}`
+// Saved analysis is from one player's point of view, so the key includes the
+// player. Two players who played each other must not share one saved result,
+// or the second player sees the game from the first player's side.
+function reportGameCacheKey(url: string, depth: number, username: string) {
+    const player = username.trim().toLowerCase()
+    return `report-game:v${REPORT_ANALYSIS_VERSION}:${depth}:${player}:${url}`
 }
 
-export async function getCachedReportGame(url: string, depth: number): Promise<ReportGame | null> {
-    const cached = await cacheGet<ReportGame>(reportGameCacheKey(url, depth))
-    return cached && cached.url === url ? cached : null
+export async function getCachedReportGame(url: string, depth: number, username: string): Promise<ReportGame | null> {
+    const cached = await cacheGet<ReportGame>(reportGameCacheKey(url, depth, username))
+    if (!cached || cached.url !== url) return null
+    if (cached.opponent.trim().toLowerCase() === username.trim().toLowerCase()) return null
+    return cached
 }
 
 function playerWinChance(entry: move, color: "w" | "b"): number | null {
@@ -652,7 +668,7 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
     const isWhite = game.white.username.toLowerCase() === player
     const isBlack = game.black.username.toLowerCase() === player
 
-    if (!isWhite && !isBlack) throw new ReportError("This game does not belong to the requested player.")
+    if (isWhite === isBlack) throw new ReportError("This game does not belong to the requested player.")
 
     const color = isWhite ? "w" : "b"
     const opponent = isWhite ? game.black : game.white
@@ -735,7 +751,7 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
 }
 
 export async function analyzeReportGameCached(worker: Worker | Worker[], game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void, options?: ParsePGNOptions): Promise<{ game: ReportGame, cached: boolean }> {
-    const cached = await getCachedReportGame(game.url, depth)
+    const cached = await getCachedReportGame(game.url, depth, username)
     if (signal.aborted) throw abortError()
 
     if (cached) {
@@ -744,7 +760,7 @@ export async function analyzeReportGameCached(worker: Worker | Worker[], game: C
     }
 
     const analyzed = await analyzeReportGame(worker, game, username, depth, openings, signal, onProgress, options)
-    void cacheSet(reportGameCacheKey(game.url, depth), analyzed)
+    void cacheSet(reportGameCacheKey(game.url, depth, username), analyzed)
     return { game: analyzed, cached: false }
 }
 
