@@ -220,22 +220,24 @@ export async function scanReportGames(
 
         // The skill index always covers its full rolling window up to the
         // newest game. Fetch the games before the range that the window needs,
-        // so Past day, 7 days and All time show the same index.
-        const withSkillWindow = options.includeSkillWindow !== false
+        // so Past day, 7 days and All time show the same index. A calendar day
+        // or week scans only its own games, so its count matches the calendar.
+        const withSkillWindow = options.includeSkillWindow !== false && !rangeWindow
         const allTime = range === "all" && !rangeWindow
         const newestEnd = fetched.games[0].end_time * 1000
         const rangeDays = rangeWindow
             ? Math.max(1, Math.ceil((rangeWindow.end - rangeWindow.start) / DAY_MS))
             : REPORT_RANGES.find(option => option.id === range)?.days ?? SKILL_WINDOW_DAYS
         const skillStart = newestEnd - (SKILL_WINDOW_DAYS + rangeDays + 2) * DAY_MS
+        const scopeStart = rangeWindow ? rangeWindow.start : Date.now() - rangeDays * DAY_MS
+        const extraEnd = Math.min(Date.now(), scopeStart + DAY_MS)
         let extraGames: ChessComGame[] = []
 
         if (!allTime && withSkillWindow) {
-            const scopeStart = rangeWindow ? rangeWindow.start : Date.now() - rangeDays * DAY_MS
             try {
                 const extra = await fetchReportGames(player, range, signal, undefined, {
                     start: skillStart,
-                    end: Math.min(Date.now(), scopeStart + DAY_MS),
+                    end: extraEnd,
                 })
                 extraGames = extra.games
             } catch (error) {

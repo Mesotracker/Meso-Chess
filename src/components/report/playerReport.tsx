@@ -517,7 +517,8 @@ export default function PlayerReport() {
                 <p className="text-xs text-foregroundGrey">
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
                     The Game calendar button loads the player&apos;s months before a scan, so you can pick a day or a week first.
-                    The skill index always uses the last {SKILL_WINDOW_DAYS} days, so games before the range are scanned when the index needs them.
+                    A day or week picked there scans only its own games, and the skill index uses those games.
+                    On a full range, the skill index uses the last {SKILL_WINDOW_DAYS} days, so games before the range are scanned when the index needs them.
                     A repeat range or a calendar day from an earlier scan is not searched again.
                 </p>
             </form>
