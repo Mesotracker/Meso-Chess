@@ -324,7 +324,10 @@ export interface EngineSettings {
 }
 
 export function getEngineSettings(): EngineSettings {
-    const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+    const userAgent = navigator.userAgent
+    // iPadOS reports a Mac user agent, so touch points mark an iPad too.
+    const isMobile = /android|iphone|ipad|ipod/i.test(userAgent)
+        || (/macintosh/i.test(userAgent) && (navigator.maxTouchPoints ?? 0) > 1)
     const cores = navigator.hardwareConcurrency ?? 1
     // Leave one core for the page so the interface stays smooth while the
     // engine searches. Many small threads also make phones hot and slow.
@@ -375,19 +378,20 @@ const REPORT_NODES_AT_DEPTH_8 = 600
 
 export function reportNodeBudgetForDepth(depth: number, mobile = false) {
     const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
-    // Phones are slower per node and heat up during a long scan, so mobile
-    // uses a smaller quick budget. Key errors are still re-checked with the
-    // larger verify budget below.
-    const base = mobile ? 400 : REPORT_NODES_AT_DEPTH_8
+    // Phones run many times slower per node than a laptop. Mobile uses a small
+    // quick budget so a full report scan can finish on a phone. Key errors are
+    // still re-checked with the verify budget below.
+    const base = mobile ? 100 : REPORT_NODES_AT_DEPTH_8
     const budget = base * Math.pow(2, (safeDepth - 8) / 3)
 
-    return Math.max(mobile ? 200 : 300, Math.round(budget / 100) * 100)
+    return Math.max(mobile ? 50 : 300, Math.round(budget / (mobile ? 50 : 100)) * (mobile ? 50 : 100))
 }
 
 export function reportBookNodeBudgetForDepth(depth: number, mobile = false) {
     // Book moves are not rated, but their position eval is the baseline for
     // the next rated move. Keep it closer to the full search so that boundary
     // does not add noise to accuracy and the game rating on quick scans.
+    if (mobile) return Math.max(50, Math.round(reportNodeBudgetForDepth(depth, mobile) / 2 / 25) * 25)
     return Math.max(200, Math.round(reportNodeBudgetForDepth(depth, mobile) / 2 / 50) * 50)
 }
 
@@ -410,10 +414,10 @@ const REPORT_VERIFY_NODES_AT_DEPTH_8 = 1_500
 
 export function reportVerifyNodeBudgetForDepth(depth: number, mobile = false) {
     const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
-    const base = mobile ? 1000 : REPORT_VERIFY_NODES_AT_DEPTH_8
+    const base = mobile ? 250 : REPORT_VERIFY_NODES_AT_DEPTH_8
     const budget = base * Math.pow(2, (safeDepth - 8) / 3)
 
-    return Math.max(mobile ? 500 : 1000, Math.round(budget / 500) * 500)
+    return Math.max(mobile ? 200 : 1000, Math.round(budget / (mobile ? 50 : 500)) * (mobile ? 50 : 500))
 }
 
 export function puzzleVerifyNodeBudgetForDepth(depth: number) {
@@ -1560,6 +1564,7 @@ export interface ParsePGNOptions {
     verifyNodes?: number,
     lite?: boolean,
     reuseEngine?: boolean,
+    mobile?: boolean,
 }
 
 export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void, options?: ParsePGNOptions): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
@@ -1876,7 +1881,9 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             // miss cannot fix or spoil a turning point. Report scans need this
             // too: those moves set most of the accuracy and game rating, and a
             // 600-node eval can label them wrong or move the rating too far.
-            const keyReviewMove = entry.moveRating === 'critical' || entry.moveRating === 'blunder' || entry.moveRating === 'mistake' || (!lite && entry.moveRating === 'great')
+            // On mobile, skip the extra check for plain mistakes. They are
+            // common and cost much time for a smaller effect on the rating.
+            const keyReviewMove = entry.moveRating === 'critical' || entry.moveRating === 'blunder' || (!lite && entry.moveRating === 'great') || (entry.moveRating === 'mistake' && !options?.mobile)
 
             if (shallowBrilliant || possibleSacrifice || keyReviewMove) {
                 verifyCandidates.push({
@@ -1917,7 +1924,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         // review also verifies mistakes, blunders, critical errors and great
         // moves, so their labels and evals come from the stronger search.
         if (verifyCandidates.length) {
-            const verifyNodes = options?.verifyNodes ?? (lite ? reportVerifyNodeBudgetForDepth(depth) : reviewVerifyNodeBudgetForDepth(depth))
+            const verifyNodes = options?.verifyNodes ?? (lite ? reportVerifyNodeBudgetForDepth(depth, Boolean(options?.mobile)) : reviewVerifyNodeBudgetForDepth(depth))
 
             if (verifyNodes > fullNodes) {
                 // Each candidate asks for the position before and after it, and

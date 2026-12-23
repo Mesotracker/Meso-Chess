@@ -10,6 +10,7 @@ import {
 } from "@/engine/playerReport"
 import type { ChessComGame, ReportArchive, ReportGame, ReportRange, ReportWindow } from "@/engine/playerReport"
 import { SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import type { SkillLookbackGame } from "@/engine/skillIndex"
 import {
     createReviewPool,
     getEngineSettings,
@@ -71,6 +72,9 @@ export interface ReportScanResult {
     skippedDetails: SkippedReportGame[],
     archives: ReportArchive[],
     priorRatedGames: number | null,
+    // Present on one-day scans. Earlier games are only counted by result, not
+    // analyzed, and the skill summary estimates the window from the day.
+    skillLookback?: SkillLookbackGame[],
 }
 
 function withTimeout<T>(promise: Promise<T>, milliseconds: number, signal: AbortSignal) {
@@ -110,6 +114,15 @@ function skipReason(error: unknown) {
     if (message === "pgn") return "The game record (PGN) could not be read."
     if (/invalid move in pgn/i.test(message)) return "The game record (PGN) contains an invalid move."
     return message
+}
+
+function resultForPlayer(game: ChessComGame, player: string): "win" | "loss" | "draw" {
+    const isWhite = game.white.username.trim().toLowerCase() === player
+    const playerSide = isWhite ? game.white : game.black
+    const opponent = isWhite ? game.black : game.white
+    if (playerSide.result === "win") return "win"
+    if (opponent.result === "win") return "loss"
+    return "draw"
 }
 
 // Fetch and analyze every standard game for one player in a range. The report
@@ -182,7 +195,9 @@ export async function scanReportGames(
             // single-game review, so a scan uses every available core.
             // Report scans run many tiny searches. Separate single-threaded
             // workers run several positions at once and keep the scan fast.
-            const createdPool = await withTimeout(createReviewPool(created, settings, signal, settings.isMobile ? 3 : 4, true), ENGINE_TIMEOUT, signal)
+            // Phones have several cores. Use up to four single-threaded
+            // workers so a mobile scan runs positions in parallel.
+            const createdPool = await withTimeout(createReviewPool(created, settings, signal, 4, true), ENGINE_TIMEOUT, signal)
             pool = createdPool
 
             if (signal.aborted) {
@@ -232,6 +247,13 @@ export async function scanReportGames(
         // games in the report list; the lookback games feed the skill index.
         const withSkillWindow = options.includeSkillWindow !== false
         const allTime = range === "all" && !rangeWindow
+        // A one-day report estimates the skill window from its own games and
+        // the win/loss results of earlier games, so it skips analyzing them.
+        const singleDay = Boolean(withSkillWindow && !allTime && (
+            rangeWindow
+                ? rangeWindow.end - rangeWindow.start <= 26 * 60 * 60 * 1000
+                : range === "day"
+        ))
         // The account game count is independent of the game fetch, so get it
         // while the lookback months load.
         const priorRatedPromise = fetchReportPriorRatedGames(player, signal).catch(() => null)
@@ -262,10 +284,18 @@ export async function scanReportGames(
         // Analyze each game once, newest first. Report games and skill window
         // games can overlap; the URL keeps them unique.
         const targetByUrl = new Map<string, ChessComGame>()
-        for (const game of extraGames) targetByUrl.set(game.url, game)
+        if (!singleDay) {
+            for (const game of extraGames) targetByUrl.set(game.url, game)
+        }
         for (const game of fetched.games) targetByUrl.set(game.url, game)
         const targets = Array.from(targetByUrl.values()).sort((a, b) => b.end_time - a.end_time)
         const reportUrls = new Set(fetched.games.map(game => game.url))
+        const playerKey = player.trim().toLowerCase()
+        const skillLookback: SkillLookbackGame[] | undefined = singleDay
+            ? extraGames
+                .filter(game => !reportUrls.has(game.url))
+                .map(game => ({ endTime: game.end_time * 1000, result: resultForPlayer(game, playerKey) }))
+            : undefined
 
         // Account game count lets the FIDE chart keep the same K-factor
         // across different report ranges.
@@ -282,6 +312,7 @@ export async function scanReportGames(
             verifyNodes: reportVerifyNodeBudgetForDepth(depth, mobile),
             lite: true,
             reuseEngine: true,
+            mobile,
         }
         let lastPercent = -1
         const reportProgress = (value: number, savedGame = false) => {
@@ -414,6 +445,7 @@ export async function scanReportGames(
             skippedDetails: skippedList,
             archives: fetched.archives,
             priorRatedGames,
+            skillLookback,
         }
     } finally {
         if (etaTimer !== null) {

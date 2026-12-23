@@ -69,6 +69,13 @@ export interface SkillGameInput {
     brilliants: { total: number },
 }
 
+// Result of an earlier game in the skill lookback window. Only the result and
+// time are needed, so these games are never analyzed by the engine.
+export interface SkillLookbackGame {
+    endTime: number,
+    result: "win" | "loss" | "draw",
+}
+
 export interface SkillPoint {
     dayKey: string,
     dayStart: number,
@@ -335,6 +342,66 @@ function scoredSkillPoints(points: SkillPoint[]) {
 // and a score above 0. Rest days are left out, so there is no held flat line.
 export function buildSkillHistory(games: SkillGameInput[]): SkillPoint[] {
     return scoredSkillPoints(buildSkillDailyHistory(games))
+}
+
+// One-day reports do not analyze the earlier games in the 30-day window.
+// Instead the analyzed day is the sample: Elo and mean accuracy stay the same,
+// great moves and brilliants are multiplied by the games in the 3-day bonus
+// window, and wins count the real results of the lookback games plus the day.
+// Losses only come in through the day's Elo and accuracy, as in the full scan.
+export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: SkillLookbackGame[]): ReportSkillSummary {
+    const rated = ratedSkillGames(games)
+    if (!rated.length) return buildSkillSummary(games)
+
+    const latest = rated[rated.length - 1]
+    const latestDate = new Date(latest.endTime)
+    const dayStart = new Date(latestDate.getFullYear(), latestDate.getMonth(), latestDate.getDate()).getTime()
+    const windowStart = new Date(latestDate.getFullYear(), latestDate.getMonth(), latestDate.getDate() - (SKILL_WINDOW_DAYS - 1)).getTime()
+    const bonusWindowStart = new Date(latestDate.getFullYear(), latestDate.getMonth(), latestDate.getDate() - (SKILL_BONUS_WINDOW_DAYS - 1)).getTime()
+
+    const dayState = createWindowState()
+    for (const game of rated) addSkillGame(dayState, game)
+    const dayInputs = skillInputs(dayState)
+
+    const earlier = lookback.filter(game => game.endTime < dayStart)
+    const windowGames = earlier.filter(game => game.endTime >= windowStart)
+    const bonusGames = earlier.filter(game => game.endTime >= bonusWindowStart)
+    const wins = dayState.wins + windowGames.filter(game => game.result === "win").length
+    const baseGames = rated.length + windowGames.length
+    const bonusRatio = Math.max(1, (rated.length + bonusGames.length) / rated.length)
+    const inputs: SkillInputs = {
+        elo: dayInputs.elo,
+        wins,
+        meanAccuracy: dayInputs.meanAccuracy,
+        greatMoves: Math.round(dayState.greatMoves * bonusRatio),
+        brilliants: Math.round(dayState.brilliants * bonusRatio),
+    }
+    const index = computeSkillIndex(inputs)
+    const level = getSkillLevelBand(index)
+    const dayKey = `${latestDate.getFullYear()}-${pad2(latestDate.getMonth() + 1)}-${pad2(latestDate.getDate())}`
+    const point: SkillPoint = {
+        dayKey,
+        dayStart,
+        time: dayStart,
+        index,
+        level,
+        games: baseGames,
+        gamesThatDay: rated.length,
+        wins,
+        elo: inputs.elo,
+        meanAccuracy: inputs.meanAccuracy,
+        greatMoves: inputs.greatMoves,
+        brilliants: inputs.brilliants,
+    }
+
+    return {
+        index,
+        level,
+        inputs,
+        games: baseGames,
+        history: index > 0 ? [point] : [],
+        daily: [],
+    }
 }
 
 export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {

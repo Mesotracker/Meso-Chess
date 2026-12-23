@@ -1,7 +1,7 @@
 import { accuracyToElo, accuracyToPhaseElo, avg, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
 import type { accuracyStateSummary } from "./accuracy"
-import { buildSkillSummary } from "./skillIndex"
-import type { ReportSkillSummary } from "./skillIndex"
+import { buildEstimatedSkillSummary, buildSkillSummary } from "./skillIndex"
+import type { ReportSkillSummary, SkillLookbackGame } from "./skillIndex"
 import { cacheGet, cacheSet } from "./cache"
 import { findOpening, getOpeningBookIndex } from "./openings"
 import { expectedScoreFor, performanceRatingFromScore, standardDeviation } from "./ratingStats"
@@ -1024,7 +1024,7 @@ function summarizeActivity(games: ReportGame[]): ReportActivity {
     return { activeDays, gamesPerWeek, currentWinStreak, longestWinStreak }
 }
 
-export function summarizeReport(games: ReportGame[], skillGames?: ReportGame[]): ReportSummary {
+export function summarizeReport(games: ReportGame[], skillGames?: ReportGame[], skillLookback?: SkillLookbackGame[]): ReportSummary {
     const ratedGames = games.filter(game => game.accuracy !== null && game.elo !== null)
     const totalRatedMoves = ratedGames.reduce((total, game) => total + game.ratedMoves, 0)
     const weightedAccuracy = ratedGames.reduce((total, game) => total + (game.accuracy ?? 0) * game.ratedMoves, 0)
@@ -1117,7 +1117,11 @@ export function summarizeReport(games: ReportGame[], skillGames?: ReportGame[]):
     // The skill index always uses the full rolling window up to the newest
     // game, so every report range shows the same index. Only the history graph
     // is limited to the days in this report.
-    const skill = buildSkillSummary(skillGames ?? games)
+    // A one-day report estimates the rolling skill window from its own games
+    // and the win/loss results of earlier games, so those games are not analyzed.
+    const skill = skillLookback
+        ? buildEstimatedSkillSummary(skillGames ?? games, skillLookback)
+        : buildSkillSummary(skillGames ?? games)
     if (games.length) {
         let earliest = games[0].endTime
         for (const game of games) {

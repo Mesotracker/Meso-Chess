@@ -11,6 +11,7 @@ import {
 } from "@/engine/playerReport"
 import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
 import { SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import type { SkillLookbackGame } from "@/engine/skillIndex"
 import DepthPicker from "@/components/depth/depthPicker"
 import type { ReportArchive, ReportGame, ReportRange } from "@/engine/playerReport"
 import { scanReportGames } from "./reportScan"
@@ -48,6 +49,7 @@ function loadSavedScan(): SavedScan | null {
 interface RangeScan {
     games: ReportGame[],
     skillGames: ReportGame[],
+    skillLookback?: SkillLookbackGame[],
     skipped: number,
 }
 
@@ -84,6 +86,7 @@ export default function PlayerReport() {
     const [currentGame, setCurrentGame] = useState<ScanCurrentGame | null>(null)
     const [games, setGames] = useState<ReportGame[]>([])
     const [skillGames, setSkillGames] = useState<ReportGame[]>([])
+    const [skillLookback, setSkillLookback] = useState<SkillLookbackGame[] | undefined>(undefined)
     const [skipped, setSkipped] = useState(0)
     const [skippedDetails, setSkippedDetails] = useState<{ url: string, opponent: string, reason: string }[]>([])
     const [error, setError] = useState<string | null>(null)
@@ -109,7 +112,7 @@ export default function PlayerReport() {
     const scrollToCalendarRef = useRef(false)
 
     const running = status === "fetching" || status === "starting" || status === "analyzing"
-    const summary = useMemo(() => summarizeReport(games, skillGames), [games, skillGames])
+    const summary = useMemo(() => summarizeReport(games, skillGames, skillLookback), [games, skillGames, skillLookback])
     const rangeLabel = REPORT_RANGES.find(option => option.id === resultRange)?.label ?? "Selected range"
     const calendarMonths = useMemo(() => calendarArchives.map(archive => archive.month), [calendarArchives])
 
@@ -282,6 +285,7 @@ export default function PlayerReport() {
         setError(null)
         setGames([])
         setSkillGames([])
+        setSkillLookback(undefined)
         setSkipped(0)
         setSkippedDetails([])
         setProgress(0)
@@ -346,7 +350,7 @@ export default function PlayerReport() {
             setPriorRatedGames(result.priorRatedGames)
 
             if (!slice) {
-                rangeScanRef.current = { games: result.games, skillGames: result.skillGames, skipped: result.skipped }
+                rangeScanRef.current = { games: result.games, skillGames: result.skillGames, skillLookback: result.skillLookback, skipped: result.skipped }
             }
 
             localStorage.removeItem(LAST_SCAN_KEY)
@@ -355,6 +359,7 @@ export default function PlayerReport() {
             setMessage("")
             setGames(result.games)
             setSkillGames(result.skillGames)
+            setSkillLookback(result.skillLookback)
             setStatus("done")
         } catch (reportError) {
             if (controller.signal.aborted) {
@@ -422,6 +427,7 @@ export default function PlayerReport() {
         setActiveSlice(null)
         setGames(cached.games)
         setSkillGames(cached.skillGames)
+        setSkillLookback(cached.skillLookback)
         setSkipped(cached.skipped)
         setProgress(100)
         setError(null)
@@ -517,8 +523,7 @@ export default function PlayerReport() {
                 <p className="text-xs text-foregroundGrey">
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
                     The Game calendar button loads the player&apos;s months before a scan, so you can pick a day or a week first.
-                    A day or week picked there scans only its own games in the report list, and the skill index also uses the {SKILL_WINDOW_DAYS} days before it, just like the all-time graph.
-                    On a full range, the skill index uses the last {SKILL_WINDOW_DAYS} days, so games before the range are scanned when the index needs them.
+                    A day or week picked there scans only its own games in the report list. A one-day report estimates the {SKILL_WINDOW_DAYS}-day skill window from that day and the win/loss results of earlier games, without scanning them. A week or a full range also scans the earlier games the skill index needs, just like the all-time graph.
                     A repeat range or a calendar day from an earlier scan is not searched again.
                 </p>
             </form>

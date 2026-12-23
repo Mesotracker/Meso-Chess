@@ -237,7 +237,7 @@ export default function CompareSection(props: {
 
             setComparison({
                 username: target,
-                summary: summarizeReport(result.games, result.skillGames),
+                summary: summarizeReport(result.games, result.skillGames, result.skillLookback),
                 accountGames: result.priorRatedGames,
             })
             setProgress(100)
