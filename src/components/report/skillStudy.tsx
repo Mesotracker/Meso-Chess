@@ -53,7 +53,7 @@ export default function SkillStudy(props: { currentBandId?: string }) {
             </div>
 
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                The bands give every level its own colour and an equal arc on the meter. The pointer moves inside the current band by how far the index sits between the band bounds. The formula is strict: a beginner or intermediate month lands in the Beginner to Intermediate bands, a solid club month reaches Advanced, and strong players with many great moves and brilliants reach CM and above.
+                The bands give every level its own colour and an equal arc on the meter. The pointer moves inside the current band by how far the index sits between the band bounds. As a guide: new players land in Novice, casual and club players in Beginner to Intermediate, strong club play in Advanced (35 and up), and CM and above need tournament-level accuracy with many great moves and brilliants. Each title band above Advanced is a little tighter, because each step is harder to show across many games.
             </p>
         </div>
     )

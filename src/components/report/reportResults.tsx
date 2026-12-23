@@ -114,6 +114,9 @@ export default function ReportResults(props: {
 }) {
     const { summary, skillGames, username, range, rangeLabel, sliceLabel, sliceWindow, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
     const { bestGame, worstGame, record } = summary
+    // The scan also analyzes earlier games when the rolling skill window needs
+    // them. Show that work beside the game count for the selected range.
+    const lookbackGames = Math.max(0, skillGames.length - summary.games.length)
     const [colorFilter, setColorFilter] = useState<ColorFilter>("all")
     const [timeFilter, setTimeFilter] = useState("all")
     const [resultFilter, setResultFilter] = useState<ResultFilter>("all")
@@ -191,6 +194,7 @@ export default function ReportResults(props: {
                         {sliceLabel
                             ? `${sliceLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
                             : `${rangeLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} scanned`}
+                        {lookbackGames > 0 ? ` · ${lookbackGames} earlier ${lookbackGames === 1 ? "game" : "games"} analyzed for the skill trend` : ""}
                         {` · depth ${depth}`}
                         {` · ${summary.activity.activeDays} active ${summary.activity.activeDays === 1 ? "day" : "days"}`}
                     </p>

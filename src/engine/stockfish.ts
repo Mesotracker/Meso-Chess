@@ -381,7 +381,10 @@ export function reportNodeBudgetForDepth(depth: number) {
 }
 
 export function reportBookNodeBudgetForDepth(depth: number) {
-    return Math.max(100, Math.round(reportNodeBudgetForDepth(depth) / 4 / 50) * 50)
+    // Book moves are not rated, but their position eval is the baseline for
+    // the next rated move. Keep it closer to the full search so that boundary
+    // does not add noise to accuracy and the game rating on quick scans.
+    return Math.max(200, Math.round(reportNodeBudgetForDepth(depth) / 2 / 50) * 50)
 }
 
 // Puzzle sets use full move labels and best moves, but they do not need the
@@ -1795,6 +1798,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             move: Move,
             previousMove?: Move,
             shallowBrilliant: boolean,
+            keyReview: boolean,
             sacrifice: boolean,
             previousStaticEvals: string[][],
             previousSacrifice: boolean,
@@ -1862,10 +1866,12 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                 && materialBalance(rawMove.before, rawMove.color) < BRILLIANT_MAX_MATERIAL_BEFORE
             const movedSacrifice = lite ? (sacrificeCandidate && isSacrifice(rawMove)) : Boolean(entry.sacrifice)
             const possibleSacrifice = !shallowBrilliant && sacrificeCandidate && movedSacrifice
-            // A full review also re-checks the moves that carry the key labels
-            // (mistakes, blunders, critical errors and great moves), so a
-            // shallow miss cannot fix or spoil a turning point.
-            const keyReviewMove = !lite && (entry.moveRating === 'critical' || entry.moveRating === 'blunder' || entry.moveRating === 'mistake' || entry.moveRating === 'great')
+            // Re-check the moves that carry the key labels (mistakes, blunders,
+            // critical errors and, on a full review, great moves), so a shallow
+            // miss cannot fix or spoil a turning point. Report scans need this
+            // too: those moves set most of the accuracy and game rating, and a
+            // 600-node eval can label them wrong or move the rating too far.
+            const keyReviewMove = entry.moveRating === 'critical' || entry.moveRating === 'blunder' || entry.moveRating === 'mistake' || (!lite && entry.moveRating === 'great')
 
             if (shallowBrilliant || possibleSacrifice || keyReviewMove) {
                 verifyCandidates.push({
@@ -1873,6 +1879,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                     move: rawMove,
                     previousMove: previousRawMove,
                     shallowBrilliant,
+                    keyReview: keyReviewMove,
                     sacrifice: movedSacrifice,
                     previousStaticEvals: previousStaticEvals.slice(0, 4),
                     previousSacrifice,
@@ -2001,9 +2008,10 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                     if (lite) {
                         const nowBrilliant = isBrilliantRating(checked.moveRating)
                         const wasBrilliant = Boolean(verifiedMove.moveRating && isBrilliantRating(verifiedMove.moveRating))
-                        // Report candidates only change when the larger search
-                        // finds or removes a brilliant.
-                        if (nowBrilliant || wasBrilliant) {
+                        // Report candidates change when the larger search finds
+                        // or removes a brilliant, and for re-checked key moves
+                        // whose shallow error label was wrong.
+                        if (nowBrilliant || wasBrilliant || candidate.keyReview) {
                             verifiedMove.moveRating = checked.moveRating
                         }
                     } else {

@@ -517,7 +517,7 @@ export default function PlayerReport() {
                 <p className="text-xs text-foregroundGrey">
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
                     The Game calendar button loads the player&apos;s months before a scan, so you can pick a day or a week first.
-                    A day or week picked there scans only its own games, and the skill index uses those games.
+                    A day or week picked there scans only its own games in the report list, and the skill index also uses the {SKILL_WINDOW_DAYS} days before it, just like the all-time graph.
                     On a full range, the skill index uses the last {SKILL_WINDOW_DAYS} days, so games before the range are scanned when the index needs them.
                     A repeat range or a calendar day from an earlier scan is not searched again.
                 </p>
@@ -573,7 +573,14 @@ export default function PlayerReport() {
                                     {timeRemaining !== null ? `About ${formatTimeRemaining(timeRemaining)} left` : "Estimating time left…"}
                                 </span>
                             ) : ""}
-                            {currentGame ? <span className="whitespace-nowrap">Game {currentGame.index} of {currentGame.total}</span> : ""}
+                            {currentGame ? (
+                                <span className="whitespace-nowrap">
+                                    {currentGame.inReportRange
+                                        ? `Game ${currentGame.index} of ${currentGame.total} scanned`
+                                        : `Skill lookback ${currentGame.index - currentGame.reportTotal} of ${currentGame.total - currentGame.reportTotal}`}
+                                    {currentGame.total > currentGame.reportTotal ? ` · ${currentGame.reportTotal} in report range` : ""}
+                                </span>
+                            ) : ""}
                         </span>
                     </div>
 

@@ -29,6 +29,10 @@ export type ReportScanStage = "fetching" | "starting" | "analyzing"
 export interface ScanCurrentGame {
     index: number,
     total: number,
+    // Games in the selected report range. The scan can be larger than this
+    // when earlier games are needed for the rolling 30-day skill window.
+    reportTotal: number,
+    inReportRange: boolean,
     opponent: string,
     endTime: number,
 }
@@ -220,17 +224,20 @@ export async function scanReportGames(
 
         // The skill index always covers its full rolling window up to the
         // newest game. Fetch the games before the range that the window needs,
-        // so Past day, 7 days and All time show the same index. A calendar day
-        // or week scans only its own games, so its count matches the calendar.
-        const withSkillWindow = options.includeSkillWindow !== false && !rangeWindow
+        // so Past day, 7 days, All time and a picked calendar day or week show
+        // the same index for that day. A calendar slice keeps only its own
+        // games in the report list; the lookback games feed the skill index.
+        const withSkillWindow = options.includeSkillWindow !== false
         const allTime = range === "all" && !rangeWindow
         const newestEnd = fetched.games[0].end_time * 1000
         const rangeDays = rangeWindow
             ? Math.max(1, Math.ceil((rangeWindow.end - rangeWindow.start) / DAY_MS))
             : REPORT_RANGES.find(option => option.id === range)?.days ?? SKILL_WINDOW_DAYS
-        const skillStart = newestEnd - (SKILL_WINDOW_DAYS + rangeDays + 2) * DAY_MS
+        const skillStart = rangeWindow
+            ? rangeWindow.start - (SKILL_WINDOW_DAYS + 2) * DAY_MS
+            : newestEnd - (SKILL_WINDOW_DAYS + rangeDays + 2) * DAY_MS
         const scopeStart = rangeWindow ? rangeWindow.start : Date.now() - rangeDays * DAY_MS
-        const extraEnd = Math.min(Date.now(), scopeStart + DAY_MS)
+        const extraEnd = rangeWindow ? rangeWindow.start : Math.min(Date.now(), scopeStart + DAY_MS)
         let extraGames: ChessComGame[] = []
 
         if (!allTime && withSkillWindow) {
@@ -311,6 +318,8 @@ export async function scanReportGames(
             callbacks.onCurrentGame?.({
                 index: i + 1,
                 total,
+                reportTotal: fetched.games.length,
+                inReportRange: reportUrls.has(game.url),
                 opponent,
                 endTime: game.end_time * 1000,
             })

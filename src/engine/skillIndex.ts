@@ -24,19 +24,21 @@ export interface SkillLevelBand {
     description: string,
 }
 
-// The formula outputs roughly 0-80. Band boundaries are calibrated for report
-// windows: a casual or intermediate month lands around Beginner to Intermediate,
-// a solid club month reaches Advanced, and strong players with many great moves
-// and brilliants reach CM and above.
+// The formula outputs roughly 0-85. Edges are tuned to real chess levels:
+// Novice is new players, Beginner to Intermediate is casual and club play,
+// Advanced starts at 35 for strong club play, and the title bands tighten a
+// little above it because each step is harder to show across many games.
+// Every band keeps its own block: Advanced starts at 35, and Super GM runs
+// from 73 to 85.
 export const SKILL_LEVEL_BANDS: SkillLevelBand[] = [
-    { id: "novice", label: "Novice", shortLabel: "Novice", min: 0, max: 10, color: "#9aa0a6", description: "Knows the rules, but misses simple threats and leaves pieces undefended." },
-    { id: "beginner", label: "Beginner", shortLabel: "Beginner", min: 10, max: 20, color: "#5aa9e6", description: "Finds simple tactics and mates. Play still breaks down under pressure." },
-    { id: "intermediate", label: "Intermediate", shortLabel: "Intermediate", min: 20, max: 30, color: "#5cc98b", description: "Solid tactics and short plans with fewer one-move errors." },
-    { id: "advanced", label: "Advanced", shortLabel: "Advanced", min: 30, max: 40, color: "#a3d64f", description: "Strong tactics, good endings and steady accuracy across games." },
-    { id: "cm", label: "Candidate Master (CM)", shortLabel: "CM", min: 40, max: 50, color: "#f2c94c", description: "Tournament strength with accurate play and regular great moves or brilliants." },
-    { id: "im", label: "International Master (IM)", shortLabel: "IM", min: 50, max: 60, color: "#f2994a", description: "Very strong play with deep calculation and sharp, rare brilliants." },
-    { id: "gm", label: "Grandmaster (GM)", shortLabel: "GM", min: 60, max: 70, color: "#ef5a5a", description: "Elite level: high Elo, high accuracy and many great and brilliant moves." },
-    { id: "super-gm", label: "Super Grandmaster", shortLabel: "Super GM", min: 70, max: 80, color: "#c084fc", description: "World-class, near-perfect play with outstanding brilliance." },
+    { id: "novice", label: "Novice", shortLabel: "Novice", min: 0, max: 15, color: "#9aa0a6", description: "Knows the rules, but misses simple threats and leaves pieces undefended." },
+    { id: "beginner", label: "Beginner", shortLabel: "Beginner", min: 15, max: 25, color: "#5aa9e6", description: "Finds simple tactics and mates. Play still breaks down under pressure." },
+    { id: "intermediate", label: "Intermediate", shortLabel: "Intermediate", min: 25, max: 35, color: "#5cc98b", description: "Solid tactics and short plans with fewer one-move errors." },
+    { id: "advanced", label: "Advanced", shortLabel: "Advanced", min: 35, max: 46, color: "#a3d64f", description: "Strong tactics, good endings and steady accuracy across games." },
+    { id: "cm", label: "Candidate Master (CM)", shortLabel: "CM", min: 46, max: 55, color: "#f2c94c", description: "Tournament strength with accurate play and regular great moves or brilliants." },
+    { id: "im", label: "International Master (IM)", shortLabel: "IM", min: 55, max: 64, color: "#f2994a", description: "Very strong play with deep calculation and sharp, rare brilliants." },
+    { id: "gm", label: "Grandmaster (GM)", shortLabel: "GM", min: 64, max: 73, color: "#ef5a5a", description: "Elite level: high Elo, high accuracy and many great and brilliant moves." },
+    { id: "super-gm", label: "Super Grandmaster", shortLabel: "Super GM", min: 73, max: 85, color: "#c084fc", description: "World-class, near-perfect play with outstanding brilliance." },
 ]
 
 export const SKILL_DAILY_MIN_DAYS = 5
