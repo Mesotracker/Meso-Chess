@@ -16,6 +16,7 @@ import {
     prepareStockfish,
     reportBookNodeBudgetForDepth,
     reportNodeBudgetForDepth,
+    reportVerifyNodeBudgetForDepth,
 } from "@/engine/stockfish"
 import type { ReviewWorkerPool } from "@/engine/stockfish"
 
@@ -133,6 +134,8 @@ export async function scanReportGames(
     let sampleAt = Date.now()
     let progressRate: number | null = null
     let etaTimer: ReturnType<typeof setInterval> | null = null
+    const engineSettings = getEngineSettings()
+    const mobile = engineSettings.isMobile
 
     // Percent of the scan per millisecond, learned from real analysis moves.
     // Progress jumps from saved games are left out.
@@ -167,7 +170,7 @@ export async function scanReportGames(
         callbacks.onWorker?.(created)
 
         try {
-            const settings = getEngineSettings()
+            const settings = engineSettings
             const cores = navigator.hardwareConcurrency ?? 1
             // Report scans may use a few more threads than a live review.
             const threads = Math.max(1, Math.min(cores, settings.isMobile ? 3 : 4))
@@ -229,6 +232,9 @@ export async function scanReportGames(
         // games in the report list; the lookback games feed the skill index.
         const withSkillWindow = options.includeSkillWindow !== false
         const allTime = range === "all" && !rangeWindow
+        // The account game count is independent of the game fetch, so get it
+        // while the lookback months load.
+        const priorRatedPromise = fetchReportPriorRatedGames(player, signal).catch(() => null)
         const newestEnd = fetched.games[0].end_time * 1000
         const rangeDays = rangeWindow
             ? Math.max(1, Math.ceil((rangeWindow.end - rangeWindow.start) / DAY_MS))
@@ -263,7 +269,7 @@ export async function scanReportGames(
 
         // Account game count lets the FIDE chart keep the same K-factor
         // across different report ranges.
-        const priorRatedGames = await fetchReportPriorRatedGames(player, signal)
+        const priorRatedGames = await priorRatedPromise
         if (signal.aborted) throw new ReportError("Report cancelled.")
 
         const total = targets.length
@@ -271,8 +277,9 @@ export async function scanReportGames(
         // Batch scans use a light node budget and skip review-only work so
         // a report can cover many games quickly.
         const scanOptions = {
-            fullNodes: reportNodeBudgetForDepth(depth),
-            bookNodes: reportBookNodeBudgetForDepth(depth),
+            fullNodes: reportNodeBudgetForDepth(depth, mobile),
+            bookNodes: reportBookNodeBudgetForDepth(depth, mobile),
+            verifyNodes: reportVerifyNodeBudgetForDepth(depth, mobile),
             lite: true,
             reuseEngine: true,
         }

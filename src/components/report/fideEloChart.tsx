@@ -11,6 +11,7 @@ const PADDING_LEFT = 46
 const PADDING_RIGHT = 14
 const PADDING_TOP = 16
 const PADDING_BOTTOM = 24
+const ALL_DOTS_LIMIT = 120
 
 function signed(value: number) {
     return `${value >= 0 ? "+" : ""}${value}`
@@ -87,6 +88,7 @@ export default function FideEloChart(props: { games: ReportGame[], accountGames?
         : []
 
     const hasHistory = points.length >= 2
+    const allDots = points.length <= ALL_DOTS_LIMIT
     const scale = hasHistory ? getEloScale(points.map(point => point.rating)) : { low: 0, high: 1, ticks: [] }
     const innerWidth = Math.max(1, width - PADDING_LEFT - PADDING_RIGHT)
     const innerHeight = HEIGHT - PADDING_TOP - PADDING_BOTTOM
@@ -179,6 +181,8 @@ export default function FideEloChart(props: { games: ReportGame[], accountGames?
                             />
                             {points.map((point, index) => {
                                 const isActive = hovered === index
+                                const showDot = allDots || isActive || index === 0 || index === points.length - 1
+                                if (!showDot) return null
                                 const dotClass = point.game ? resultDotClass(point.game.result) : "fill-backgroundBoxBoxHighlightedHover"
                                 const title = point.game
                                     ? `${formatReportDate(point.game.endTime)} · vs ${point.game.opponent} (${point.game.opponentRating}) · ${resultLabel(point.game.result)}: ${Math.round(point.game.ratingBefore)} → ${Math.round(point.game.ratingAfter)} rating (${signed(Math.round(point.game.ratingAfter) - Math.round(point.game.ratingBefore))}, K=${point.game.kFactor})`

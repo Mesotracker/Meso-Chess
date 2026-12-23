@@ -373,18 +373,22 @@ export function bookNodeBudgetForDepth(depth: number) {
 // budget per position. Quick (depth 8) stays light enough for mobile.
 const REPORT_NODES_AT_DEPTH_8 = 600
 
-export function reportNodeBudgetForDepth(depth: number) {
+export function reportNodeBudgetForDepth(depth: number, mobile = false) {
     const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
-    const budget = REPORT_NODES_AT_DEPTH_8 * Math.pow(2, (safeDepth - 8) / 3)
+    // Phones are slower per node and heat up during a long scan, so mobile
+    // uses a smaller quick budget. Key errors are still re-checked with the
+    // larger verify budget below.
+    const base = mobile ? 400 : REPORT_NODES_AT_DEPTH_8
+    const budget = base * Math.pow(2, (safeDepth - 8) / 3)
 
-    return Math.max(300, Math.round(budget / 100) * 100)
+    return Math.max(mobile ? 200 : 300, Math.round(budget / 100) * 100)
 }
 
-export function reportBookNodeBudgetForDepth(depth: number) {
+export function reportBookNodeBudgetForDepth(depth: number, mobile = false) {
     // Book moves are not rated, but their position eval is the baseline for
     // the next rated move. Keep it closer to the full search so that boundary
     // does not add noise to accuracy and the game rating on quick scans.
-    return Math.max(200, Math.round(reportNodeBudgetForDepth(depth) / 2 / 50) * 50)
+    return Math.max(200, Math.round(reportNodeBudgetForDepth(depth, mobile) / 2 / 50) * 50)
 }
 
 // Puzzle sets use full move labels and best moves, but they do not need the
@@ -404,11 +408,12 @@ export function puzzleBookNodeBudgetForDepth(depth: number) {
 // candidates are checked, so the extra work stays a small part of a scan.
 const REPORT_VERIFY_NODES_AT_DEPTH_8 = 1_500
 
-export function reportVerifyNodeBudgetForDepth(depth: number) {
+export function reportVerifyNodeBudgetForDepth(depth: number, mobile = false) {
     const safeDepth = Number.isFinite(depth) ? Math.max(1, depth) : 8
-    const budget = REPORT_VERIFY_NODES_AT_DEPTH_8 * Math.pow(2, (safeDepth - 8) / 3)
+    const base = mobile ? 1000 : REPORT_VERIFY_NODES_AT_DEPTH_8
+    const budget = base * Math.pow(2, (safeDepth - 8) / 3)
 
-    return Math.max(1000, Math.round(budget / 500) * 500)
+    return Math.max(mobile ? 500 : 1000, Math.round(budget / 500) * 500)
 }
 
 export function puzzleVerifyNodeBudgetForDepth(depth: number) {

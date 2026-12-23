@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { MIN_RATED_MOVES } from "@/engine/accuracy"
 import type { ReportConfidence, ReportGame, ReportRange, ReportSummary } from "@/engine/playerReport"
 import { REPORT_PHASES } from "@/engine/playerReport"
@@ -20,6 +20,8 @@ import { capitalize, formatReportDate, formatReportWindow } from "./format"
 type ColorFilter = "all" | "w" | "b"
 type ResultFilter = "all" | "win" | "draw" | "loss"
 type SortOrder = "newest" | "oldest" | "accuracy" | "elo"
+
+const GAME_PAGE_SIZE = 60
 
 function downloadFile(name: string, content: string, type: string) {
     const blob = new Blob([content], { type })
@@ -121,6 +123,7 @@ export default function ReportResults(props: {
     const [timeFilter, setTimeFilter] = useState("all")
     const [resultFilter, setResultFilter] = useState<ResultFilter>("all")
     const [sortBy, setSortBy] = useState<SortOrder>("newest")
+    const [visibleLimit, setVisibleLimit] = useState(GAME_PAGE_SIZE)
 
     const timeClassOptions = useMemo(() => {
         return Array.from(new Set(summary.games.map(game => game.timeClass))).sort()
@@ -140,6 +143,13 @@ export default function ReportResults(props: {
             if (sortBy === "accuracy") return (b.accuracy ?? -1) - (a.accuracy ?? -1)
             return (b.elo ?? -1) - (a.elo ?? -1)
         })
+    }, [summary.games, colorFilter, timeFilter, resultFilter, sortBy])
+
+    // Paint the table in small pages so a long report stays smooth on phones.
+    const shownGames = visibleGames.slice(0, visibleLimit)
+
+    useEffect(() => {
+        setVisibleLimit(GAME_PAGE_SIZE)
     }, [summary.games, colorFilter, timeFilter, resultFilter, sortBy])
 
     function exportJson() {
@@ -471,7 +481,7 @@ export default function ReportResults(props: {
             <div id="games" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-2 scroll-mt-4">
                 <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                     <h2 className="font-extrabold text-lg text-foreground">Scanned games</h2>
-                    <span className="text-xs text-foregroundGrey">{visibleGames.length} of {summary.games.length} games shown</span>
+                    <span className="text-xs text-foregroundGrey">{visibleGames.length} of {summary.games.length} games match · {shownGames.length} shown</span>
                 </div>
 
                 <div className="flex flex-row flex-wrap items-center gap-2 text-xs">
@@ -544,7 +554,7 @@ export default function ReportResults(props: {
                             </tr>
                         </thead>
                         <tbody>
-                            {visibleGames.map(game => (
+                            {shownGames.map(game => (
                                 <tr key={game.url} className="border-t border-neutral-700 hover:bg-backgroundBoxHover transition-colors">
                                     <td className="py-2 pl-3 pr-2 whitespace-nowrap text-foregroundGrey">{formatReportDate(game.endTime)}</td>
                                     <td className="py-2 px-2 min-w-[160px]">
@@ -576,6 +586,24 @@ export default function ReportResults(props: {
                         </tbody>
                     </table>
                 </div>
+                {visibleGames.length > shownGames.length ? (
+                    <div className="flex flex-row flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setVisibleLimit(limit => limit + GAME_PAGE_SIZE)}
+                            className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-xs font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
+                        >
+                            Show {Math.min(GAME_PAGE_SIZE, visibleGames.length - shownGames.length)} more games
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setVisibleLimit(visibleGames.length)}
+                            className="px-3 py-1.5 rounded-borderRoundness bg-backgroundBoxBox text-xs font-bold text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted transition-colors"
+                        >
+                            Show all {visibleGames.length}
+                        </button>
+                    </div>
+                ) : ""}
                 <p className="text-[11px] text-foregroundGrey leading-snug">
                     Accuracy confidence: Low, Medium or High. It comes from rated moves, scan depth and how many of your moves were checked again with a larger search.
                 </p>

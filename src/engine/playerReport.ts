@@ -448,27 +448,34 @@ export async function fetchReportGames(username: string, range: ReportRange, sig
     const games: ChessComGame[] = []
     let monthsChecked = 0
 
-    // Newest months first. Every game in the window is kept: there is no
-    // per-report game cap, so the whole selected range is reviewed.
-    for (let i = relevant.length - 1; i >= 0; i--) {
-        throwIfAborted(signal)
+    // Fetch a few months at once to hide network delay, newest first. Every
+    // game in the window is kept: there is no per-report game cap, so the
+    // whole selected range is reviewed.
+    let nextMonth = relevant.length - 1
+    const fetchMonths = async () => {
+        while (true) {
+            throwIfAborted(signal)
+            const monthIndex = nextMonth--
+            if (monthIndex < 0) return
 
-        const archive = await fetchJsonCached<{ games: ChessComGame[] }>(relevant[i].url, signal)
-        const monthGames = Array.isArray(archive.games) ? archive.games : []
+            const archive = await fetchJsonCached<{ games: ChessComGame[] }>(relevant[monthIndex].url, signal)
+            const monthGames = Array.isArray(archive.games) ? archive.games : []
 
-        for (const game of monthGames) {
-            if (!isStandardGame(game) || !isPlayerGame(game, player)) continue
+            for (const game of monthGames) {
+                if (!isStandardGame(game) || !isPlayerGame(game, player)) continue
 
-            const ended = game.end_time * 1000
-            if (ended < windowStart || ended >= windowEnd) continue
+                const ended = game.end_time * 1000
+                if (ended < windowStart || ended >= windowEnd) continue
 
-            games.push(game)
+                games.push(game)
+            }
+
+            monthsChecked++
+            onProgress?.(`Checked ${monthsChecked} ${monthsChecked === 1 ? "month" : "months"} · ${games.length} games found`)
         }
-
-        monthsChecked++
-        onProgress?.(`Checked ${monthsChecked} ${monthsChecked === 1 ? "month" : "months"} · ${games.length} games found`)
-
     }
+
+    await Promise.all(Array.from({ length: Math.min(3, relevant.length) }, fetchMonths))
 
     const sorted = games.sort((a, b) => b.end_time - a.end_time)
 
