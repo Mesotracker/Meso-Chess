@@ -6,6 +6,24 @@ import type { ReportGamePreview } from "./playerReport"
 export const OPENING_SAMPLE_SIZES = [50, 100, 200]
 export const MIN_CONFIDENT_GAMES = 3
 
+export interface OpeningRange {
+    id: string,
+    label: string,
+    days: number | null,
+}
+
+// Time ranges for the opening explorer, from one day up to all time.
+export const OPENING_RANGES: OpeningRange[] = [
+    { id: "day", label: "Past day", days: 1 },
+    { id: "week", label: "7 days", days: 7 },
+    { id: "fortnight", label: "14 days", days: 14 },
+    { id: "month", label: "Month", days: 30 },
+    { id: "quarter", label: "3 months", days: 90 },
+    { id: "half", label: "6 months", days: 180 },
+    { id: "year", label: "Year", days: 365 },
+    { id: "all", label: "All time", days: null },
+]
+
 const KEEP_SCORE = 0.55
 const RETRY_SCORE = 0.75
 const REVIEW_SCORE = 0.4
@@ -403,7 +421,16 @@ function buildFamilyStats(played: PlayedOpening[]): OpeningStat[] {
         .sort(compareStats)
 }
 
-export function analyzeOpenings(games: ReportGamePreview[], book: openings, username: string, filters?: OpeningFilters): OpeningExplorerResult {
+export interface OpeningAnalyzeOptions {
+    signal?: AbortSignal,
+    onProgress?: (done: number, total: number) => void,
+}
+
+// Large time ranges hold many games. Stop often enough for the page to paint
+// progress and to let Cancel stop the local reading.
+const OPENING_YIELD_EVERY = 40
+
+export async function analyzeOpenings(games: ReportGamePreview[], book: openings, username: string, filters?: OpeningFilters, options?: OpeningAnalyzeOptions): Promise<OpeningExplorerResult> {
     const index = getOpeningBookIndex(book)
     const player = username.trim().toLowerCase()
     const seen = new Map<string, MutableOpeningStat>()
@@ -416,7 +443,16 @@ export function analyzeOpenings(games: ReportGamePreview[], book: openings, user
         return true
     })
 
+    const total = filteredGames.length
+    let processed = 0
     for (const game of filteredGames) {
+        processed++
+        if (options?.signal?.aborted) throw new Error("Opening reading cancelled.")
+        if (processed % OPENING_YIELD_EVERY === 0) {
+            options?.onProgress?.(processed, total)
+            await new Promise(resolve => setTimeout(resolve, 0))
+        }
+
         const isWhite = game.white.name.toLowerCase() === player
         const isBlack = game.black.name.toLowerCase() === player
 
@@ -470,6 +506,8 @@ export function analyzeOpenings(games: ReportGamePreview[], book: openings, user
             stat.lastGameUrl = entry.url
         }
     }
+
+    options?.onProgress?.(total, total)
 
     const stats: OpeningStat[] = enrichStats(
         Array.from(seen.values())

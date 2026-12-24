@@ -1,9 +1,9 @@
 "use client"
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
-import { fetchRecentReportGames, fetchReportOpenings, ReportError } from "@/engine/playerReport"
+import { fetchRecentReportGames, fetchReportGames, fetchReportOpenings, toReportGamePreview, ReportError } from "@/engine/playerReport"
 import type { ReportGamePreview } from "@/engine/playerReport"
-import { analyzeOpenings, MIN_CONFIDENT_GAMES, OPENING_SAMPLE_SIZES } from "@/engine/openings"
+import { analyzeOpenings, MIN_CONFIDENT_GAMES, OPENING_RANGES, OPENING_SAMPLE_SIZES } from "@/engine/openings"
 import type { OpeningColor, OpeningExplorerResult, OpeningRecord, OpeningRecommendation, OpeningStat } from "@/engine/openings"
 
 const TIME_CLASS_FILTERS = ["all", "bullet", "blitz", "rapid", "daily"]
@@ -20,6 +20,24 @@ const KIND_META: Record<OpeningRecommendation["kind"], { label: string, classNam
 }
 
 const DEFAULT_SAMPLE_SIZE = 100
+const DEFAULT_TIME_SELECTION = `newest-${DEFAULT_SAMPLE_SIZE}`
+const OPENING_DAY_MS = 24 * 60 * 60 * 1000
+
+interface OpeningTimeSelection {
+    id: string,
+    label: string,
+    limit?: number,
+    days?: number | null,
+}
+
+const OPENING_TIME_SELECTIONS: OpeningTimeSelection[] = [
+    ...OPENING_SAMPLE_SIZES.map(size => ({ id: `newest-${size}`, label: `Newest ${size} games`, limit: size })),
+    ...OPENING_RANGES.map(range => ({ id: `range-${range.id}`, label: range.label, days: range.days })),
+]
+
+function findTimeSelection(id: string) {
+    return OPENING_TIME_SELECTIONS.find(option => option.id === id) ?? OPENING_TIME_SELECTIONS[0]
+}
 
 function percent(score: number) {
     return `${Math.round(score * 100)}%`
@@ -150,12 +168,12 @@ function recordDetail(record: OpeningRecord) {
 
 export default function OpeningExplorer() {
     const [username, setUsername] = useState("")
-    const [sampleSize, setSampleSize] = useState(DEFAULT_SAMPLE_SIZE)
+    const [timeSelection, setTimeSelection] = useState(DEFAULT_TIME_SELECTION)
     const [timeClassFilter, setTimeClassFilter] = useState("all")
     const [ratedOnly, setRatedOnly] = useState(false)
     const [groupBy, setGroupBy] = useState<"line" | "family">("line")
     const [resultUsername, setResultUsername] = useState("")
-    const [resultSampleSize, setResultSampleSize] = useState(DEFAULT_SAMPLE_SIZE)
+    const [resultTimeLabel, setResultTimeLabel] = useState("")
     const [resultFilters, setResultFilters] = useState({ timeClass: "all", ratedOnly: false })
     const [status, setStatus] = useState<ExploreStatus>("idle")
     const [message, setMessage] = useState("")
@@ -164,6 +182,7 @@ export default function OpeningExplorer() {
     const [result, setResult] = useState<OpeningExplorerResult | null>(null)
 
     const abortRef = useRef<AbortController | null>(null)
+    const analysisRequestRef = useRef(0)
     const previewsRef = useRef<ReportGamePreview[]>([])
     const bookRef = useRef<Awaited<ReturnType<typeof fetchReportOpenings>> | null>(null)
 
@@ -174,20 +193,25 @@ export default function OpeningExplorer() {
         const savedUsername = localStorage.getItem("reportUsername")
         if (savedUsername) setUsername(savedUsername)
 
-        const savedSample = Number(localStorage.getItem("openingSampleSize"))
-        if (OPENING_SAMPLE_SIZES.includes(savedSample)) setSampleSize(savedSample)
+        const savedSelection = localStorage.getItem("openingTimeSelection")
+        if (savedSelection && OPENING_TIME_SELECTIONS.some(option => option.id === savedSelection)) {
+            setTimeSelection(savedSelection)
+        } else {
+            const savedSample = Number(localStorage.getItem("openingSampleSize"))
+            if (OPENING_SAMPLE_SIZES.includes(savedSample)) setTimeSelection(`newest-${savedSample}`)
+        }
     }, [])
 
     useEffect(() => {
         return () => abortRef.current?.abort()
     }, [])
 
-    function changeSampleSize(size: number) {
-        setSampleSize(size)
-        localStorage.setItem("openingSampleSize", String(size))
+    function changeTimeSelection(id: string) {
+        setTimeSelection(id)
+        localStorage.setItem("openingTimeSelection", id)
     }
 
-    function applyFilters(nextTimeClass: string, nextRatedOnly: boolean) {
+    async function applyFilters(nextTimeClass: string, nextRatedOnly: boolean) {
         setTimeClassFilter(nextTimeClass)
         setRatedOnly(nextRatedOnly)
 
@@ -195,14 +219,17 @@ export default function OpeningExplorer() {
         const book = bookRef.current
         if (!resultUsername || !previews.length || !book) return
 
-        const analyzed = analyzeOpenings(previews, book, resultUsername, { timeClass: nextTimeClass, ratedOnly: nextRatedOnly })
+        const request = ++analysisRequestRef.current
+        const analyzed = await analyzeOpenings(previews, book, resultUsername, { timeClass: nextTimeClass, ratedOnly: nextRatedOnly })
+        if (analysisRequestRef.current !== request) return
+
         setResult(analyzed)
         setResultFilters({ timeClass: nextTimeClass, ratedOnly: nextRatedOnly })
 
         if (analyzed.recognized) {
             setStatus("done")
         } else {
-            setEmptyMessage("No book opening matched these filters in the current sample. Try another filter or a bigger sample.")
+            setEmptyMessage("No book opening matched these filters in the current sample. Try another filter or a longer time range.")
             setStatus("empty")
         }
     }
@@ -223,21 +250,36 @@ export default function OpeningExplorer() {
         abortRef.current?.abort()
         const controller = new AbortController()
         abortRef.current = controller
+        const request = ++analysisRequestRef.current
 
         setError(null)
         setEmptyMessage("")
         setResult(null)
         setStatus("fetching")
-        setMessage(`Finding the newest ${sampleSize} standard games…`)
+        const selection = findTimeSelection(timeSelection)
+        setMessage(selection.limit !== undefined
+            ? `Finding the newest ${selection.limit} standard games…`
+            : `Finding standard games · ${selection.label}…`)
 
         try {
-            const previews = await fetchRecentReportGames(player, sampleSize, controller.signal)
+            let previews: ReportGamePreview[]
+
+            if (selection.limit !== undefined) {
+                previews = await fetchRecentReportGames(player, selection.limit, controller.signal)
+            } else {
+                const end = Date.now()
+                const window = selection.days === null || selection.days === undefined
+                    ? undefined
+                    : { start: end - selection.days * OPENING_DAY_MS, end }
+                const fetched = await fetchReportGames(player, "all", controller.signal, text => setMessage(text), window)
+                previews = fetched.games.map(toReportGamePreview)
+            }
 
             if (controller.signal.aborted) return
 
             if (!previews.length) {
                 setStatus("empty")
-                setEmptyMessage("No standard games were found in this player's newest archives. Try another player.")
+                setEmptyMessage(`No standard games were found for ${player} in ${selection.label}. Try another time selection or player.`)
                 return
             }
 
@@ -260,16 +302,20 @@ export default function OpeningExplorer() {
             previewsRef.current = previews
             bookRef.current = book
 
-            const analyzed = analyzeOpenings(previews, book, player, { timeClass: timeClassFilter, ratedOnly })
+            const analyzed = await analyzeOpenings(previews, book, player, { timeClass: timeClassFilter, ratedOnly }, {
+                signal: controller.signal,
+                onProgress: (done, total) => setMessage(`Reading ${done} of ${total} games for opening names…`),
+            })
+            if (controller.signal.aborted || analysisRequestRef.current !== request) return
 
             setResult(analyzed)
             setResultUsername(player)
-            setResultSampleSize(sampleSize)
+            setResultTimeLabel(selection.label)
             setResultFilters({ timeClass: timeClassFilter, ratedOnly })
 
             if (!analyzed.recognized) {
                 setStatus("empty")
-                setEmptyMessage("These games did not match any line in the opening book. Try a bigger sample, another filter or another player.")
+                setEmptyMessage("These games did not match any line in the opening book. Try a longer time range, another filter or another player.")
                 return
             }
 
@@ -316,15 +362,22 @@ export default function OpeningExplorer() {
                     </div>
 
                     <select
-                        aria-label="Sample size"
-                        value={sampleSize}
-                        onChange={e => changeSampleSize(Number(e.currentTarget.value))}
+                        aria-label="Sample size and time range"
+                        value={timeSelection}
+                        onChange={e => changeTimeSelection(e.currentTarget.value)}
                         disabled={running}
                         className="h-14 px-3 rounded-borderRoundness text-sm font-bold bg-backgroundBoxBox border-border hover:border-borderHighlighted focus:border-borderHighlighted border-solid border-[1px] outline-none disabled:opacity-60 disabled:cursor-not-allowed"
                     >
-                        {OPENING_SAMPLE_SIZES.map(size => (
-                            <option key={size} value={size}>Newest {size} games</option>
-                        ))}
+                        <optgroup label="Newest games">
+                            {OPENING_TIME_SELECTIONS.filter(option => option.limit !== undefined).map(option => (
+                                <option key={option.id} value={option.id}>{option.label}</option>
+                            ))}
+                        </optgroup>
+                        <optgroup label="Time range">
+                            {OPENING_TIME_SELECTIONS.filter(option => option.limit === undefined).map(option => (
+                                <option key={option.id} value={option.id}>{option.label}</option>
+                            ))}
+                        </optgroup>
                     </select>
 
                     <button
@@ -343,7 +396,7 @@ export default function OpeningExplorer() {
                             aria-label="Filter by time class"
                             value={timeClassFilter}
                             disabled={running}
-                            onChange={event => applyFilters(event.currentTarget.value, ratedOnly)}
+                            onChange={event => void applyFilters(event.currentTarget.value, ratedOnly)}
                             className="h-8 rounded-borderRoundness bg-backgroundBoxBox px-2 text-xs font-bold text-foreground outline-none disabled:opacity-60"
                         >
                             {TIME_CLASS_FILTERS.map(option => <option key={option} value={option}>{TIME_CLASS_LABELS[option]}</option>)}
@@ -354,7 +407,7 @@ export default function OpeningExplorer() {
                             type="checkbox"
                             checked={ratedOnly}
                             disabled={running}
-                            onChange={event => applyFilters(timeClassFilter, event.currentTarget.checked)}
+                            onChange={event => void applyFilters(timeClassFilter, event.currentTarget.checked)}
                             className="accent-[var(--backgroundBoxBoxHighlighted)]"
                         />
                         Rated games only
@@ -362,9 +415,9 @@ export default function OpeningExplorer() {
                 </div>
 
                 <p className="text-xs text-foregroundGrey">
-                    Uses the opening book that ships with the app, so no engine depth is needed and a sample reads in seconds.
-                    Only standard Chess.com games are used. Filters apply to the current sample right away. A new idea is another line from an opening you score well with; it is
-                    not checked by the engine.
+                    Uses the opening book that ships with the app, so no engine depth is needed.
+                    Only standard Chess.com games are used. Pick a sample of newest games or a time range up to all time; longer ranges read more games and can take more time.
+                    Filters apply to the current sample right away. A new idea is another line from an opening you score well with; it is not checked by the engine.
                 </p>
             </form>
 
@@ -416,7 +469,7 @@ export default function OpeningExplorer() {
                                 {result.sampled} standard {(result.sampled === 1 ? "game" : "games")} sampled
                                 {" · "}{result.recognized} matched the book
                                 {result.unmatched ? ` · ${result.unmatched} not matched` : ""}
-                                {` · newest ${resultSampleSize} games`}
+                                {` · ${resultTimeLabel}`}
                                 {resultFilters.timeClass !== "all" ? ` · ${TIME_CLASS_LABELS[resultFilters.timeClass]}` : ""}
                                 {resultFilters.ratedOnly ? " · rated only" : ""}
                             </p>
@@ -432,7 +485,7 @@ export default function OpeningExplorer() {
                     </div>
 
                     <div className="grid grid-cols-2 vertical:grid-cols-4 gap-3">
-                        <Counter label="Games sampled" value={result.sampled} detail="Newest standard games" />
+                        <Counter label="Games sampled" value={result.sampled} detail="Standard games in this time selection" />
                         <Counter
                             label="Openings played"
                             value={uniqueOpenings}

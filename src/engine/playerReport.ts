@@ -107,6 +107,13 @@ export type ReportMoveCounts = Partial<Record<moveRating, number>>
 
 export type ReportConfidence = "low" | "medium" | "high"
 
+export type ReportTermination = "checkmate" | "time" | "resign" | "other"
+
+export interface ReportEndReasons {
+    wins: Record<ReportTermination, number>,
+    losses: Record<ReportTermination, number>,
+}
+
 export interface ReportGame {
     url: string,
     endTime: number,
@@ -117,6 +124,7 @@ export interface ReportGame {
     opponentRating: number,
     playerRating: number,
     result: "win" | "loss" | "draw",
+    termination: ReportTermination,
     accuracy: number | null,
     elo: number | null,
     ratedMoves: number,
@@ -203,6 +211,7 @@ export interface ReportSummary {
     worstGame: ReportGame | null,
     moveCounts: ReportMoveCounts,
     record: { wins: number, draws: number, losses: number },
+    endReasons: ReportEndReasons,
     results: ReportResultsSummary,
     acpl: number | null,
     errorRate: number | null,
@@ -423,6 +432,24 @@ function getResult(game: ChessComGame, color: "w" | "b"): "win" | "loss" | "draw
     if (player.result === "win") return "win"
     if (opponent.result === "win") return "loss"
     return "draw"
+}
+
+function terminationFromResult(result: string): ReportTermination {
+    const value = result.trim().toLowerCase()
+    if (value === "checkmated" || value === "checkmate") return "checkmate"
+    if (value === "timeout") return "time"
+    if (value === "resigned" || value === "resign") return "resign"
+    return "other"
+}
+
+// How the game ended for the player. The losing side's result gives the
+// reason, so a win uses the opponent's result and a loss uses the player's.
+export function reportTerminationForPlayer(game: ChessComGame, username: string): ReportTermination {
+    const player = username.trim().toLowerCase()
+    const isWhite = game.white.username.trim().toLowerCase() === player
+    const own = isWhite ? game.white : game.black
+    const opponent = isWhite ? game.black : game.white
+    return terminationFromResult(own.result === "win" ? opponent.result : own.result)
 }
 
 export async function fetchReportGames(username: string, range: ReportRange, signal: AbortSignal, onProgress?: (message: string) => void, window?: ReportWindow): Promise<FetchedReportGames> {
@@ -734,6 +761,7 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
         opponentRating: opponent.rating,
         playerRating: playerSide.rating,
         result: getResult(game, color),
+        termination: reportTerminationForPlayer(game, player),
         accuracy,
         elo: accuracy === null ? null : accuracyToElo(accuracy, ratedMoves, events, opponent.rating, playerSide.rating),
         ratedMoves,
@@ -1024,6 +1052,19 @@ function summarizeActivity(games: ReportGame[]): ReportActivity {
     return { activeDays, gamesPerWeek, currentWinStreak, longestWinStreak }
 }
 
+function summarizeEndReasons(games: ReportGame[]): ReportEndReasons {
+    const wins: Record<ReportTermination, number> = { checkmate: 0, time: 0, resign: 0, other: 0 }
+    const losses: Record<ReportTermination, number> = { checkmate: 0, time: 0, resign: 0, other: 0 }
+
+    for (const game of games) {
+        const reason = game.termination ?? "other"
+        if (game.result === "win") wins[reason]++
+        else if (game.result === "loss") losses[reason]++
+    }
+
+    return { wins, losses }
+}
+
 export function summarizeReport(games: ReportGame[], skillGames?: ReportGame[], skillLookback?: SkillLookbackGame[]): ReportSummary {
     const ratedGames = games.filter(game => game.accuracy !== null && game.elo !== null)
     const totalRatedMoves = ratedGames.reduce((total, game) => total + game.ratedMoves, 0)
@@ -1155,6 +1196,7 @@ export function summarizeReport(games: ReportGame[], skillGames?: ReportGame[], 
         worstGame,
         moveCounts,
         record,
+        endReasons: summarizeEndReasons(games),
         results: summarizeResults(games),
         acpl: acplMoves ? acplSum / acplMoves : null,
         errorRate: totalRatedMoves ? (errorCount / totalRatedMoves) * 100 : null,

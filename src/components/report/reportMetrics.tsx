@@ -1,4 +1,4 @@
-import type { ReportSummary } from "@/engine/playerReport"
+import type { ReportSummary, ReportTermination } from "@/engine/playerReport"
 
 function percent(value: number | null, digits = 0) {
     return value === null ? "—" : `${(value * 100).toFixed(digits)}%`
@@ -19,12 +19,50 @@ function Metric(props: { label: string, value: React.ReactNode, detail: string }
     )
 }
 
+const END_REASONS: { id: ReportTermination, label: string }[] = [
+    { id: "checkmate", label: "Checkmate" },
+    { id: "time", label: "Time" },
+    { id: "resign", label: "Resign" },
+    { id: "other", label: "Other" },
+]
+
+function EndReasonColumn(props: { title: string, total: number, counts: Record<ReportTermination, number>, barClass: string }) {
+    return (
+        <div className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2 min-w-0">
+            <div className="flex flex-row items-baseline justify-between gap-2">
+                <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">{props.title}</span>
+                <span className="text-xs font-bold text-foregroundGrey">{props.total} {props.total === 1 ? "game" : "games"}</span>
+            </div>
+            {END_REASONS.map(reason => {
+                const count = props.counts[reason.id]
+                const share = props.total > 0 ? count / props.total : null
+
+                return (
+                    <div key={reason.id} className="flex flex-col gap-1">
+                        <div className="flex flex-row items-baseline justify-between gap-2">
+                            <span className="text-sm font-bold text-foreground">{reason.label}</span>
+                            <span className="text-sm font-extrabold text-foreground">
+                                {count}
+                                <span className="text-xs font-bold text-foregroundGrey"> · {percent(share)}</span>
+                            </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-backgroundBox overflow-hidden">
+                            <span className={`block h-full ${props.barClass}`} style={{ width: `${share === null ? 0 : share * 100}%` }} />
+                        </div>
+                    </div>
+                )
+            })}
+        </div>
+    )
+}
+
 export default function ReportMetrics(props: { summary: ReportSummary }) {
     const { summary } = props
     const { results, activity } = summary
 
     return (
-        <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
+        <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-1 vertical:grid-cols-2 gap-3">
             <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 min-w-0">
                 <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                     <h2 className="font-extrabold text-lg text-foreground">Results and expectation</h2>
@@ -85,6 +123,18 @@ export default function ReportMetrics(props: { summary: ReportSummary }) {
                             ? `${summary.comeback.points.toFixed(1)} of ${summary.comeback.opportunities} points from losing positions`
                             : "No game dropped below a 25% win chance"}
                     />
+                </div>
+            </div>
+            </div>
+
+            <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 min-w-0">
+                <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
+                    <h2 className="font-extrabold text-lg text-foreground">How games end</h2>
+                    <span className="text-xs text-foregroundGrey">Wins and losses by checkmate, time and resignation</span>
+                </div>
+                <div className="grid grid-cols-1 navTop:grid-cols-2 gap-3">
+                    <EndReasonColumn title="Wins" total={summary.record.wins} counts={summary.endReasons.wins} barClass="bg-winGreen" />
+                    <EndReasonColumn title="Losses" total={summary.record.losses} counts={summary.endReasons.losses} barClass="bg-lossRed" />
                 </div>
             </div>
         </div>

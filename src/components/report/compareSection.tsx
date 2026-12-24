@@ -8,7 +8,7 @@ import { CompareEloChart, CompareSkillChart, COMPARE_COLORS } from "./compareCha
 import type { ComparePlayer } from "./compareCharts"
 import { scanReportGames } from "./reportScan"
 import type { ScanCurrentGame } from "./reportScan"
-import { formatReportDate, formatTimeRemaining } from "./format"
+import { capitalize, formatReportDate, formatTimeRemaining } from "./format"
 
 export interface CompareSliceWindow {
     start: number,
@@ -103,11 +103,12 @@ export default function CompareSection(props: {
     accountGames: number | null,
     range: ReportRange,
     rangeLabel: string,
+    timeClass: string,
     depth: number,
     sliceLabel: string | null,
     sliceWindow: CompareSliceWindow | null,
 }) {
-    const { summary, skillGames, username, accountGames, range, rangeLabel, depth, sliceLabel, sliceWindow } = props
+    const { summary, skillGames, username, accountGames, range, rangeLabel, timeClass, depth, sliceLabel, sliceWindow } = props
     const [opponentName, setOpponentName] = useState("")
     const [compareRange, setCompareRange] = useState<ReportRange>(() => defaultCompareRange(range))
     const [status, setStatus] = useState<"idle" | "scanning" | "done">("idle")
@@ -153,7 +154,7 @@ export default function CompareSection(props: {
         setTimeRemaining(null)
         setCurrentGame(null)
         setSavedCount(0)
-    }, [username, range, depth, sliceLabel, sliceStart, sliceEnd, compareRange])
+    }, [username, range, timeClass, depth, sliceLabel, sliceStart, sliceEnd, compareRange])
 
     useEffect(() => {
         return () => {
@@ -229,7 +230,8 @@ export default function CompareSection(props: {
                     onWorker: worker => {
                         workerRef.current = worker
                     },
-                }
+                },
+                { timeClass }
             )
 
             if (controller.signal.aborted) return
@@ -394,7 +396,7 @@ export default function CompareSection(props: {
                             <span className="text-xs text-foregroundGrey">
                                 {!sliceWindow && compareRange === range
                                     ? `${compareScopeLabel} for both`
-                                    : `${username}: ${firstScopeLabel} · ${comparison.username}: ${compareScopeLabel}`} · depth {depth}
+                                    : `${username}: ${firstScopeLabel} · ${comparison.username}: ${compareScopeLabel}`} · depth {depth}{timeClass !== "all" ? ` · ${capitalize(timeClass)} only` : ""}
                             </span>
                         </div>
                         <div className="overflow-x-auto">

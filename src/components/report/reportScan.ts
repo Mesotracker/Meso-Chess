@@ -5,6 +5,7 @@ import {
     fetchReportOpenings,
     fetchReportPriorRatedGames,
     getCachedReportGame,
+    reportTerminationForPlayer,
     REPORT_RANGES,
     ReportError,
 } from "@/engine/playerReport"
@@ -53,6 +54,9 @@ export interface ReportScanOptions {
     // The skill index needs games before the selected range. Other callers,
     // such as the cheating check, can skip that extra work.
     includeSkillWindow?: boolean,
+    // Limit the scan to one time class, such as "blitz". "all" or a missing
+    // value keeps every time class.
+    timeClass?: string,
 }
 
 export interface ReportScanCallbacks {
@@ -235,8 +239,11 @@ export async function scanReportGames(
         callbacks.onMessage?.("Fetching game archives…")
 
         const fetched = await fetchReportGames(player, range, signal, callbacks.onMessage, rangeWindow ?? undefined)
+        const wantedTimeClass = options.timeClass && options.timeClass !== "all" ? options.timeClass : null
+        const matchesTimeClass = (game: ChessComGame) => !wantedTimeClass || game.time_class === wantedTimeClass
+        const fetchedGames = fetched.games.filter(matchesTimeClass)
 
-        if (!fetched.games.length) {
+        if (!fetchedGames.length) {
             return { games: [], skillGames: [], skipped: 0, skippedDetails: [], archives: fetched.archives, priorRatedGames: null }
         }
 
@@ -257,7 +264,7 @@ export async function scanReportGames(
         // The account game count is independent of the game fetch, so get it
         // while the lookback months load.
         const priorRatedPromise = fetchReportPriorRatedGames(player, signal).catch(() => null)
-        const newestEnd = fetched.games[0].end_time * 1000
+        const newestEnd = fetchedGames[0].end_time * 1000
         const rangeDays = rangeWindow
             ? Math.max(1, Math.ceil((rangeWindow.end - rangeWindow.start) / DAY_MS))
             : REPORT_RANGES.find(option => option.id === range)?.days ?? SKILL_WINDOW_DAYS
@@ -274,7 +281,7 @@ export async function scanReportGames(
                     start: skillStart,
                     end: extraEnd,
                 })
-                extraGames = extra.games
+                extraGames = extra.games.filter(matchesTimeClass)
             } catch (error) {
                 if (signal.aborted) throw error
                 // The selected range still works when older months cannot load.
@@ -287,9 +294,9 @@ export async function scanReportGames(
         if (!singleDay) {
             for (const game of extraGames) targetByUrl.set(game.url, game)
         }
-        for (const game of fetched.games) targetByUrl.set(game.url, game)
+        for (const game of fetchedGames) targetByUrl.set(game.url, game)
         const targets = Array.from(targetByUrl.values()).sort((a, b) => b.end_time - a.end_time)
-        const reportUrls = new Set(fetched.games.map(game => game.url))
+        const reportUrls = new Set(fetchedGames.map(game => game.url))
         const playerKey = player.trim().toLowerCase()
         const skillLookback: SkillLookbackGame[] | undefined = singleDay
             ? extraGames
@@ -356,7 +363,7 @@ export async function scanReportGames(
             callbacks.onCurrentGame?.({
                 index: i + 1,
                 total,
-                reportTotal: fetched.games.length,
+                reportTotal: fetchedGames.length,
                 inReportRange: reportUrls.has(game.url),
                 opponent,
                 endTime: game.end_time * 1000,
@@ -367,7 +374,9 @@ export async function scanReportGames(
                 if (signal.aborted) throw new ReportError("Report cancelled.")
 
                 if (cached) {
-                    analyzedByUrl.set(game.url, cached)
+                    // Older saved games predate the end reason. Add it from the
+                    // archive record so no game needs a new engine scan.
+                    analyzedByUrl.set(game.url, { ...cached, termination: reportTerminationForPlayer(game, player) })
                     cachedHits++
                     callbacks.onCachedCount?.(cachedHits)
                     reportProgress(((i + 1) / total) * 100, true)
@@ -394,7 +403,7 @@ export async function scanReportGames(
                     scanOptions
                 )
 
-                analyzedByUrl.set(game.url, result.game)
+                analyzedByUrl.set(game.url, { ...result.game, termination: reportTerminationForPlayer(game, player) })
                 if (result.cached) {
                     cachedHits++
                     callbacks.onCachedCount?.(cachedHits)
@@ -417,7 +426,7 @@ export async function scanReportGames(
         }
 
         const reportGames: ReportGame[] = []
-        for (const game of fetched.games) {
+        for (const game of fetchedGames) {
             const analyzedGame = analyzedByUrl.get(game.url)
             if (analyzedGame) reportGames.push(analyzedGame)
         }

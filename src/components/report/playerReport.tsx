@@ -24,11 +24,18 @@ type ReportStatus = "idle" | "fetching" | "starting" | "analyzing" | "done" | "e
 
 const DEFAULT_RANGE: ReportRange = "week"
 const LAST_SCAN_KEY = "reportLastScan"
+const REPORT_TIME_CLASSES = [
+    { id: "all", label: "All" },
+    { id: "bullet", label: "Bullet" },
+    { id: "blitz", label: "Blitz" },
+    { id: "rapid", label: "Rapid" },
+]
 
 interface SavedScan {
     username: string,
     range: ReportRange,
     depth: number,
+    timeClass: string,
     at: number,
 }
 
@@ -40,7 +47,10 @@ function loadSavedScan(): SavedScan | null {
         if (typeof value.username !== "string" || !value.username.trim()) return null
         if (!REPORT_RANGES.some(option => option.id === value.range)) return null
         if (!DEPTH_LEVELS.some(level => level.depth === value.depth)) return null
-        return { username: value.username, range: value.range as ReportRange, depth: value.depth as number, at: typeof value.at === "number" ? value.at : Date.now() }
+        const timeClass = typeof value.timeClass === "string" && REPORT_TIME_CLASSES.some(option => option.id === value.timeClass)
+            ? value.timeClass
+            : "all"
+        return { username: value.username, range: value.range as ReportRange, depth: value.depth as number, timeClass, at: typeof value.at === "number" ? value.at : Date.now() }
     } catch {
         return null
     }
@@ -76,9 +86,11 @@ export default function PlayerReport() {
     const [username, setUsername] = useState("")
     const [range, setRange] = useState<ReportRange>(DEFAULT_RANGE)
     const [depth, setDepth] = useState(DEFAULT_DEPTH)
+    const [timeClass, setTimeClass] = useState("all")
     const [resultUsername, setResultUsername] = useState("")
     const [resultRange, setResultRange] = useState<ReportRange>(DEFAULT_RANGE)
     const [resultDepth, setResultDepth] = useState(DEFAULT_DEPTH)
+    const [resultTimeClass, setResultTimeClass] = useState("all")
     const [status, setStatus] = useState<ReportStatus>("idle")
     const [message, setMessage] = useState("")
     const [progress, setProgress] = useState(0)
@@ -213,6 +225,9 @@ export default function PlayerReport() {
         const savedDepth = Number(localStorage.getItem("reportDepth"))
         if (DEPTH_LEVELS.some(level => level.depth === savedDepth)) setDepth(savedDepth)
 
+        const savedTimeClass = localStorage.getItem("reportTimeClass")
+        if (REPORT_TIME_CLASSES.some(option => option.id === savedTimeClass)) setTimeClass(savedTimeClass as string)
+
         setLastScan(loadSavedScan())
     }, [])
 
@@ -238,6 +253,14 @@ export default function PlayerReport() {
         rangeScanRef.current = null
     }
 
+    function changeTimeClass(nextTimeClass: string) {
+        setTimeClass(nextTimeClass)
+        localStorage.setItem("reportTimeClass", nextTimeClass)
+
+        // A cached range scan was made for the old time class.
+        rangeScanRef.current = null
+    }
+
     function cancelReport() {
         abortRef.current?.abort()
 
@@ -249,7 +272,7 @@ export default function PlayerReport() {
         } catch { }
     }
 
-    async function startReport(player: string, reportRange: ReportRange, slice: ReportSlice | null, depthOverride?: number) {
+    async function startReport(player: string, reportRange: ReportRange, slice: ReportSlice | null, depthOverride?: number, timeClassOverride?: string) {
         if (running || abortRef.current) return
 
         if (!player) {
@@ -258,6 +281,7 @@ export default function PlayerReport() {
         }
 
         const scanDepth = depthOverride ?? depth
+        const scanTimeClass = timeClassOverride ?? timeClass
 
         if (!slice) {
             localStorage.setItem("reportUsername", player)
@@ -280,6 +304,7 @@ export default function PlayerReport() {
         setResultUsername(player)
         setResultRange(reportRange)
         setResultDepth(scanDepth)
+        setResultTimeClass(scanTimeClass)
         setActiveSlice(slice)
 
         setError(null)
@@ -296,7 +321,7 @@ export default function PlayerReport() {
         setMessage("Fetching game archives…")
         setStatus("fetching")
 
-        const saved: SavedScan = { username: player, range: reportRange, depth: scanDepth, at: Date.now() }
+        const saved: SavedScan = { username: player, range: reportRange, depth: scanDepth, timeClass: scanTimeClass, at: Date.now() }
         try {
             localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(saved))
         } catch {
@@ -329,7 +354,8 @@ export default function PlayerReport() {
                     onWorker: worker => {
                         workerRef.current = worker
                     },
-                }
+                },
+                { timeClass: scanTimeClass }
             )
 
             if (!slice) {
@@ -420,7 +446,7 @@ export default function PlayerReport() {
         const cached = rangeScanRef.current
 
         if (!cached) {
-            void startReport(resultUsername, resultRange, null, resultDepth)
+            void startReport(resultUsername, resultRange, null, resultDepth, resultTimeClass)
             return
         }
 
@@ -440,12 +466,13 @@ export default function PlayerReport() {
         setUsername(lastScan.username)
         setRange(lastScan.range)
         setDepth(lastScan.depth)
-        void startReport(lastScan.username, lastScan.range, null, lastScan.depth)
+        setTimeClass(lastScan.timeClass ?? "all")
+        void startReport(lastScan.username, lastScan.range, null, lastScan.depth, lastScan.timeClass ?? "all")
     }
 
     function retrySkipped() {
         if (running || !resultUsername) return
-        void startReport(resultUsername, resultRange, activeSlice, resultDepth)
+        void startReport(resultUsername, resultRange, activeSlice, resultDepth, resultTimeClass)
     }
 
     const barWidth = status === "analyzing" ? `${Math.max(1, progress)}%` : status === "starting" ? "12%" : "8%"
@@ -515,6 +542,27 @@ export default function PlayerReport() {
                     })}
                 </div>
 
+                <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">Time class</span>
+                    {REPORT_TIME_CLASSES.map(option => {
+                        const selected = timeClass === option.id
+
+                        return (
+                            <button
+                                key={option.id}
+                                type="button"
+                                title={option.id === "all" ? "Games of every time class" : `${option.label} games only`}
+                                disabled={running}
+                                aria-pressed={selected}
+                                onClick={() => changeTimeClass(option.id)}
+                                className={`px-3 py-2 rounded-borderRoundness text-sm font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${selected ? "bg-backgroundBoxBoxHighlighted text-black" : "bg-backgroundBoxBox text-foregroundGrey hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted"}`}
+                            >
+                                {option.label}
+                            </button>
+                        )
+                    })}
+                </div>
+
                 <div className="flex flex-col vertical:flex-row vertical:items-center vertical:justify-between gap-2">
                     <DepthPicker value={depth} onChange={changeDepth} disabled={running} label="Scan depth" />
                     <span className="text-xs text-foregroundGrey">Quick is fastest. Deep is slowest but sees more tactics.</span>
@@ -522,6 +570,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
+                    The Time class buttons limit the report to bullet, blitz or rapid games; All keeps every time class.
                     The Game calendar button loads the player&apos;s months before a scan, so you can pick a day or a week first.
                     A day or week picked there scans only its own games in the report list. A one-day report estimates the {SKILL_WINDOW_DAYS}-day skill window from that day and the win/loss results of earlier games, without scanning them. A week or a full range also scans the earlier games the skill index needs, just like the all-time graph.
                     A repeat range or a calendar day from an earlier scan is not searched again.
@@ -641,6 +690,7 @@ export default function PlayerReport() {
                     username={resultUsername}
                     range={resultRange}
                     rangeLabel={rangeLabel}
+                    timeClass={resultTimeClass}
                     sliceLabel={activeSlice?.label ?? null}
                     sliceWindow={activeSlice ? { start: activeSlice.start, end: activeSlice.end, label: activeSlice.label } : null}
                     depth={resultDepth}

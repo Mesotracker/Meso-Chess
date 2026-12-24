@@ -105,6 +105,7 @@ export default function ReportResults(props: {
     username: string,
     range: ReportRange,
     rangeLabel: string,
+    timeClass: string,
     sliceLabel: string | null,
     sliceWindow: CompareSliceWindow | null,
     depth: number,
@@ -114,7 +115,7 @@ export default function ReportResults(props: {
     onShowRange: () => void,
     onRetrySkipped: () => void,
 }) {
-    const { summary, skillGames, username, range, rangeLabel, sliceLabel, sliceWindow, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
+    const { summary, skillGames, username, range, rangeLabel, timeClass, sliceLabel, sliceWindow, depth, skipped, skippedDetails, accountGames, onShowRange, onRetrySkipped } = props
     const { bestGame, worstGame, record } = summary
     // The scan also analyzes earlier games when the rolling skill window needs
     // them. Show that work beside the game count for the selected range.
@@ -202,8 +203,8 @@ export default function ReportResults(props: {
                     <h2 className="text-2xl font-extrabold text-foreground break-words">{username}</h2>
                     <p className="text-sm text-foregroundGrey">
                         {sliceLabel
-                            ? `${sliceLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
-                            : `${rangeLabel} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} scanned`}
+                            ? `${sliceLabel}${timeClass !== "all" ? ` · ${capitalize(timeClass)} only` : ""} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} analyzed`
+                            : `${rangeLabel}${timeClass !== "all" ? ` · ${capitalize(timeClass)} only` : ""} · ${summary.games.length} standard ${summary.games.length === 1 ? "game" : "games"} scanned`}
                         {lookbackGames > 0 ? ` · ${lookbackGames} earlier ${lookbackGames === 1 ? "game" : "games"} analyzed for the skill trend` : ""}
                         {` · depth ${depth}`}
                         {` · ${summary.activity.activeDays} active ${summary.activity.activeDays === 1 ? "day" : "days"}`}
@@ -401,6 +402,7 @@ export default function ReportResults(props: {
                 accountGames={accountGames}
                 range={range}
                 rangeLabel={rangeLabel}
+                timeClass={timeClass}
                 depth={depth}
                 sliceLabel={sliceLabel}
                 sliceWindow={sliceWindow}
