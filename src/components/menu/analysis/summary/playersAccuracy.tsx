@@ -4,8 +4,8 @@ import { accuracyToElo, getSkillLevel, MIN_RATED_MOVES, ratingEventCounts } from
 import Profile from "../../../svg/profile";
 import RatingBox from "./ratingBox";
 
-function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number }, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
-    const { players, accuracy, rated, events, opponentRatings } = props
+function PlayersAccuracy(props: { reducedSummary: boolean, players: players, accuracy: { w: number, b: number }, rated: { w: number, b: number }, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null }, playerRatings: { w: number | null, b: number | null } }) {
+    const { players, accuracy, rated, events, opponentRatings, playerRatings } = props
 
     function displayAccuracy(value: number, count: number) {
         if (count < MIN_RATED_MOVES) return '-'
@@ -17,17 +17,17 @@ function PlayersAccuracy(props: { reducedSummary: boolean, players: players, acc
         return `${count} rated moves`
     }
 
-    function displaySkill(value: number, count: number, ratingEvents: ratingEventCounts, opponentRating: number | null) {
+    function displaySkill(value: number, count: number, ratingEvents: ratingEventCounts, opponentRating: number | null, playerRating: number | null) {
         if (count < MIN_RATED_MOVES) return { level: '-', title: accuracyTitle(count) }
 
-        const elo = accuracyToElo(value, count, ratingEvents, opponentRating)
+        const elo = accuracyToElo(value, count, ratingEvents, opponentRating, playerRating)
         const level = getSkillLevel(elo)
 
         return { level, title: `${level} · game rating ${elo} Elo` }
     }
 
-    const whiteSkill = displaySkill(accuracy.w, rated.w, events.w, opponentRatings.w)
-    const blackSkill = displaySkill(accuracy.b, rated.b, events.b, opponentRatings.b)
+    const whiteSkill = displaySkill(accuracy.w, rated.w, events.w, opponentRatings.w, playerRatings.w)
+    const blackSkill = displaySkill(accuracy.b, rated.b, events.b, opponentRatings.b, playerRatings.b)
 
     return (
         <div className="w-[85%] flex flex-col items-end gap-3">

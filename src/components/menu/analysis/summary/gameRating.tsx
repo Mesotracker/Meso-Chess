@@ -1,6 +1,6 @@
 import { memo } from "react"
 import { moveRating } from "@/engine/stockfish"
-import { accuracyPhases, accuracyToElo, accuracyToPhaseElo, avg, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, OPPONENT_RATING_MARGIN, PRIOR_RATING, ratingEventCounts, accuracyPhaseId, phaseEventCounts } from "@/engine/accuracy"
+import { accuracyPhases, accuracyToElo, accuracyToPhaseElo, avg, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, RATING_PRIOR_MOVES, RATING_PRIOR_OPPONENT_WEIGHT, RATING_PRIOR_PLAYER_WEIGHT, ratingEventCounts, accuracyPhaseId, phaseEventCounts } from "@/engine/accuracy"
 import RatingBox from "./ratingBox"
 import RatingSVG from "@/components/svg/rating"
 
@@ -26,18 +26,21 @@ const PHASES: { id: accuracyPhaseId, label: string }[] = [
     { id: "endgame", label: "Endgame" },
 ]
 
-function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases, phaseEvents: phaseEventCounts, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null } }) {
-    const { accuracy, accuracyPhases, phaseEvents, rated, reducedSummary, events, opponentRatings } = props
+function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: number }, rated: { w: number, b: number }, accuracyPhases: accuracyPhases, phaseEvents: phaseEventCounts, events: { w: ratingEventCounts, b: ratingEventCounts }, opponentRatings: { w: number | null, b: number | null }, playerRatings: { w: number | null, b: number | null } }) {
+    const { accuracy, accuracyPhases, phaseEvents, rated, reducedSummary, events, opponentRatings, playerRatings } = props
 
-    function estimatedRating(value: number, count: number, ratingEvents: ratingEventCounts, opponentRating: number | null) {
+    function estimatedRating(value: number, count: number, ratingEvents: ratingEventCounts, opponentRating: number | null, playerRating: number | null) {
         if (count < MIN_RATED_MOVES) return '-'
-        return topElo(accuracyToElo(value, count, ratingEvents, opponentRating))
+        return topElo(accuracyToElo(value, count, ratingEvents, opponentRating, playerRating))
     }
 
-    function ratingTitle(count: number, opponentRating: number | null) {
+    function ratingTitle(count: number, opponentRating: number | null, playerRating: number | null) {
         if (count < MIN_RATED_MOVES) return 'Not enough rated moves'
-        const cap = opponentRating ? ` Ratings above the opponent's level are pulled down on a curve that levels off at ${opponentRating + OPPONENT_RATING_MARGIN} Elo (opponent rating + ${OPPONENT_RATING_MARGIN}).` : ''
-        return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost more. Short games are pulled toward ${PRIOR_RATING} Elo.${cap} ${count} rated moves.`
+        const hasRatings = Boolean(opponentRating || playerRating)
+        const prior = hasRatings
+            ? ` The result is blended with a prior from the players' ratings: ${RATING_PRIOR_OPPONENT_WEIGHT * 100}% opponent rating and ${RATING_PRIOR_PLAYER_WEIGHT * 100}% own rating when both are known, with more weight on the prior in short games (${RATING_PRIOR_MOVES} prior moves).`
+            : ` Short games lean toward ${BASE_ELO_ANCHOR} Elo until the players' ratings are known.`
+        return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost more.${prior} ${count} rated moves.`
     }
 
     function phaseCell(phaseId: accuracyPhaseId, color: "w" | "b") {
@@ -50,7 +53,7 @@ function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: 
         }
 
         const accuracyValue = avg(values)
-        const elo = accuracyToPhaseElo(accuracyValue, count, rated[color], phaseEvents[phaseId][color], phaseId, opponentRatings[color])
+        const elo = accuracyToPhaseElo(accuracyValue, count, rated[color], phaseEvents[phaseId][color], phaseId, opponentRatings[color], playerRatings[color])
         const label = PHASES.find(entry => entry.id === phaseId)?.label ?? phaseId
         const caption = `${label} accuracy: ${phase.accuracy}% over ${count} rated moves${elo !== null ? ` · ${elo} Elo` : ""}`
 
@@ -65,10 +68,10 @@ function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: 
     return (
         <div className="w-[85%] flex flex-col items-end gap-3">
             <div className="flex flex-row w-full justify-between items-center">
-                <span className="font-bold text-foregroundGrey reduceSummary:text-lg text-base" title="Base rating from accuracy, adjusted for the moves played. Short games are pulled toward the middle.">{reducedSummary ? '' : 'Game '}Rating</span>
+                <span className="font-bold text-foregroundGrey reduceSummary:text-lg text-base" title="Base rating from accuracy, adjusted for the moves played. Short games lean toward the players' ratings.">{reducedSummary ? '' : 'Game '}Rating</span>
                 <div className="flex flex-row reduceSummary:w-[262px] reduceSummary:min-w-[262px] min-w-[160px] w-[160px] justify-between">
-                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.w, opponentRatings.w)} white>{estimatedRating(accuracy.w, rated.w, events.w, opponentRatings.w)}</RatingBox>
-                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.b, opponentRatings.b)}>{estimatedRating(accuracy.b, rated.b, events.b, opponentRatings.b)}</RatingBox>
+                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.w, opponentRatings.w, playerRatings.w)} white>{estimatedRating(accuracy.w, rated.w, events.w, opponentRatings.w, playerRatings.w)}</RatingBox>
+                    <RatingBox fontSize={reducedSummary ? 18 : undefined} width={reducedSummary ? 64 : undefined} paddingY={reducedSummary ? 4 : undefined} title={ratingTitle(rated.b, opponentRatings.b, playerRatings.b)}>{estimatedRating(accuracy.b, rated.b, events.b, opponentRatings.b, playerRatings.b)}</RatingBox>
                 </div>
             </div>
             {PHASES.map(phase => (

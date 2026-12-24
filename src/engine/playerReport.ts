@@ -622,7 +622,7 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
-export const REPORT_ANALYSIS_VERSION = 15
+export const REPORT_ANALYSIS_VERSION = 16
 
 // How much to trust one game's accuracy. Short games and light scans are
 // noisy, and a move that was checked again with a larger search is a stronger
@@ -702,7 +702,7 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
 
         return {
             accuracy: phaseAccuracy,
-            elo: phaseAccuracy === null ? null : accuracyToPhaseElo(phaseAccuracy, moves, ratedMoves, phaseEvents, phase, opponent.rating),
+            elo: phaseAccuracy === null ? null : accuracyToPhaseElo(phaseAccuracy, moves, ratedMoves, phaseEvents, phase, opponent.rating, playerSide.rating),
             moves,
             mistakes: phaseEvents.mistake ?? 0,
             blunders: phaseEvents.blunder ?? 0,
@@ -735,7 +735,7 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
         playerRating: playerSide.rating,
         result: getResult(game, color),
         accuracy,
-        elo: accuracy === null ? null : accuracyToElo(accuracy, ratedMoves, events, opponent.rating),
+        elo: accuracy === null ? null : accuracyToElo(accuracy, ratedMoves, events, opponent.rating, playerSide.rating),
         ratedMoves,
         moveCounts: countMoveRatings(moves, color),
         brilliants: { genius, tactical, terminal, total: genius + tactical + terminal },

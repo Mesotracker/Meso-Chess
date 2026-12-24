@@ -101,10 +101,10 @@ function lowRatingMargin(rating: number | null | undefined) {
     return clamp((1300 - rating) / 40, 0, 16)
 }
 
-// The game rating comes from accuracy, and it is pulled toward 1000 and
-// toward opponent rating + 400. Below about 1300 those pulls make a low-rated
-// player's game rating look further from their rating than it is, so trust
-// the rating gap less there.
+// The game rating comes from accuracy, and it is pulled toward a prior built
+// mostly from the opponent rating and partly from the player's own rating.
+// Below about 1300 that pull makes a low-rated player's game rating look
+// further from their rating than it is, so trust the rating gap less there.
 function gapTrust(rating: number | null | undefined) {
     if (rating === null || rating === undefined || rating <= 0) return 1
     return clamp((rating - 700) / 600, 0, 1)

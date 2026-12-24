@@ -8,12 +8,14 @@ import {
     MAX_RATING_BONUS,
     MAX_RATING_PENALTY,
     MIN_ELO,
-    OPPONENT_RATING_MARGIN,
     PHASE_EVENT_PRIOR,
     PHASE_PRIOR_MOVES,
     PRIOR_MOVES,
     PRIOR_RATING,
     RATING_EVENT_DELTAS,
+    RATING_PRIOR_MOVES,
+    RATING_PRIOR_OPPONENT_WEIGHT,
+    RATING_PRIOR_PLAYER_WEIGHT,
 } from "@/engine/accuracy"
 import { RATING_META } from "@/engine/ratings"
 import type { moveRating } from "@/engine/ratings"
@@ -67,7 +69,7 @@ const SAMPLE_CURVES = SAMPLE_ACCURACIES.map(accuracy => {
     const points: string[] = []
 
     for (let moves = 3; moves <= 60; moves++) {
-        points.push(`${sampleX(moves)},${sampleY(accuracyToElo(accuracy, moves))}`)
+        points.push(`${sampleX(moves)},${sampleY(accuracyToElo(accuracy, moves, {}, PRIOR_RATING, PRIOR_RATING))}`)
     }
 
     return points.join(" ")
@@ -112,8 +114,11 @@ export default function RatingMethodology(props: { className?: string, username?
             <div className="mt-4 flex flex-col gap-3">
                 <p className="text-sm text-foregroundGrey leading-relaxed">
                     Every move is compared with the engine&apos;s evaluation. The rating is an estimate built from four things: the accuracy of the moves,
-                    how many moves were actually rated, the kind of moves that were played, and the opponent&apos;s rating. Short games and short phases are pulled toward {PRIOR_RATING} Elo,
-                    the effect of flashy moves and errors is capped, and ratings above the opponent&apos;s level are bent down on a curve that levels off at opponent rating + {OPPONENT_RATING_MARGIN} Elo.
+                    how many moves were actually rated, the kind of moves that were played, and the two players&apos; ratings. Move quality gives a base rating.
+                    That base is blended with a prior built from the ratings: {RATING_PRIOR_OPPONENT_WEIGHT * 100}% opponent rating and {RATING_PRIOR_PLAYER_WEIGHT * 100}% own rating when both are known,
+                    or the known rating alone. A 30-move game gets about 40% of its weight from move quality; short games lean more on the prior.
+                    This follows how Chess.com pulls game ratings toward the players&apos; ratings, so a sharp win between two 500-rated players does not read as a master game,
+                    while a 2200-level win and a 900-level win against the same 300-rated opponent still read differently. The effect of flashy moves and errors is capped.
                 </p>
 
                 <DepthComparison username={username} />
@@ -144,7 +149,7 @@ export default function RatingMethodology(props: { className?: string, username?
 
                 <ChartCard
                     title="How sample size changes the estimate"
-                    caption={`The first ${PRIOR_MOVES} rated moves of a game are treated as prior evidence at ${PRIOR_RATING} Elo. A 3-move game stays near the middle of the scale; a 60-move game is allowed to show its true level.`}
+                    caption={`This chart assumes both players are rated ${PRIOR_RATING} Elo. The prior counts as ${RATING_PRIOR_MOVES} rated moves, so a 3-move game stays close to the prior and a 60-move game shows more of the move-quality rating.`}
                 >
                     <div className="w-full overflow-x-auto">
                     <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Estimated rating by number of rated moves">
@@ -238,7 +243,7 @@ export default function RatingMethodology(props: { className?: string, username?
                             <li>Game accuracy is a weighted average of those moves, so a single blunder costs more than several small inaccuracies.</li>
                             <li>The report scans at the depth level you choose (8, 12 or 16), the main analysis uses its own depth setting, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
                             <li>Deeper scans see more tactics, so the same game can get a different accuracy and rating at each depth. The comparison above measures that change on your own games.</li>
-                            <li>When the opponent rating is known, a game rating above the opponent&apos;s level follows an exponential curve toward the opponent&apos;s rating + {OPPONENT_RATING_MARGIN}, the same margin FIDE gives a single win. The curve bends smoothly instead of cutting off, so stronger opposition still supports a higher rating.</li>
+                            <li>When both ratings are known, move quality is blended with a prior of {RATING_PRIOR_OPPONENT_WEIGHT * 100}% opponent rating and {RATING_PRIOR_PLAYER_WEIGHT * 100}% own rating. With only one rating known, that rating is the prior, and {PRIOR_RATING} Elo is the fallback. The prior counts as {RATING_PRIOR_MOVES} rated moves, so a 30-move game takes 40% of its weight from move quality. This follows how Chess.com adjusts game ratings toward the players&apos; ratings, and still separates how a 900-rated player and a 2200-rated player would beat the same 300-rated opponent.</li>
                             <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
                             <li>Each game has a confidence badge: low, medium or high. It uses the number of rated moves, the scan depth and how many of your moves were checked again with a larger search. Treat low-confidence games as rough estimates.</li>
                             <li>A Tricky move is a Good move or an Inaccuracy (0.02 to 0.10 expected points lost) that puts the opponent in a hard spot: a sacrifice or a tactical threat such as a fork, pin, skewer, discovered attack or mate threat. Retreats and simple recaptures do not count, and the engine&apos;s best move must not make the same kind of threat. Chess.com also checks whether players at your rating would play the move; this site uses one rule for all ratings.</li>

@@ -72,7 +72,8 @@ const MATE_MAX_DISTANCE = 20
 // around 2400 Elo) and the moves actually played nudge it up or down. Accuracy
 // already reflects the cost of errors, so the move deltas are small: brilliants
 // and great moves add a little, basic moves cost a little, and mistakes,
-// blunders and critical moves cost more.
+// blunders and critical moves cost more. The result is then blended with a
+// prior built from the two players' ratings.
 export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
     terminalBrilliant: 80,
     tacticalBrilliant: 70,
@@ -99,10 +100,16 @@ export const PRIOR_MOVES = 6
 export const PRIOR_RATING = 1000
 export const MIN_ELO = 100
 export const MAX_ELO = 3000
-// A single game cannot prove a level far above the opponent. The rating levels
-// off at the opponent's rating + this margin, the same +400 that FIDE uses for
-// a single-game win.
-export const OPPONENT_RATING_MARGIN = 400
+// Game rating prior. Chess.com pulls a game rating toward the players' own
+// ratings, so a sharp win between two low-rated players does not read as a
+// master game. The opponent's rating gets 75% of the prior and the player's
+// own rating 25%. With 45 prior moves, a 30-move game takes 40% of its weight
+// from move quality and the rest from the prior, and short games lean more on
+// the prior. Move quality still separates how a 900-rated player and a
+// 2200-rated player would win against the same 300-rated opponent.
+export const RATING_PRIOR_MOVES = 45
+export const RATING_PRIOR_OPPONENT_WEIGHT = 0.75
+export const RATING_PRIOR_PLAYER_WEIGHT = 0.25
 
 export type accuracyPhaseId = "opening" | "middlegame" | "endgame"
 
@@ -464,44 +471,48 @@ export function parsePlayerRating(value: string | number | null | undefined) {
     return isFinite(parsed) && parsed > 0 ? parsed : null
 }
 
-// Pull a game rating down smoothly when it rises above the opponent's rating.
-// The curve bends instead of cutting off, so a 1500-level game still reads
-// higher against an 800 player than against a 600 player, and the rating only
-// levels off at opponent rating + OPPONENT_RATING_MARGIN.
-export function adjustEloForOpponent(elo: number, opponentRating?: number | null) {
-    if (!opponentRating || !isFinite(opponentRating) || opponentRating <= 0 || elo <= opponentRating) return elo
-
-    const excess = elo - opponentRating
-    const rise = OPPONENT_RATING_MARGIN * -Math.expm1(-excess / OPPONENT_RATING_MARGIN)
-    return opponentRating + rise
+function validRating(value?: number | null): number | null {
+    return typeof value === "number" && isFinite(value) && value > 0 ? value : null
 }
 
-export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEventCounts = {}, opponentRating?: number | null) {
+// The prior the game rating is pulled toward. When both ratings are known the
+// opponent's rating carries most of the weight, with the player's own rating
+// as a smaller anchor. If a rating is missing, the other one is used alone,
+// and PRIOR_RATING is the fallback when neither is known.
+export function ratingPriorFor(opponentRating?: number | null, playerRating?: number | null) {
+    const opponent = validRating(opponentRating)
+    const player = validRating(playerRating)
+    if (opponent !== null && player !== null) return opponent * RATING_PRIOR_OPPONENT_WEIGHT + player * RATING_PRIOR_PLAYER_WEIGHT
+    if (opponent !== null) return opponent
+    if (player !== null) return player
+    return PRIOR_RATING
+}
+
+function blendWithRatingPrior(quality: number, ratedMoves: number, opponentRating?: number | null, playerRating?: number | null, extraPriorMoves = 0) {
+    const prior = ratingPriorFor(opponentRating, playerRating)
+    const reliability = ratedMoves / (ratedMoves + RATING_PRIOR_MOVES + extraPriorMoves)
+    return prior + reliability * (quality - prior)
+}
+
+export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEventCounts = {}, opponentRating?: number | null, playerRating?: number | null) {
     if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES) return 0
 
-    const base = accuracyToBaseElo(accuracy)
-
-    // Accuracy from a single game is a noisy sample, so the base is shrunk
-    // toward the prior for short games. The moves that were actually played
-    // are facts, so they are applied on top.
-    const shrunkBase = (base * ratedMoves + PRIOR_RATING * PRIOR_MOVES) / (ratedMoves + PRIOR_MOVES)
-    const rating = adjustEloForOpponent(shrunkBase + getRatingAdjustment(events), opponentRating)
+    const quality = accuracyToBaseElo(accuracy) + getRatingAdjustment(events)
+    const rating = blendWithRatingPrior(quality, ratedMoves, opponentRating, playerRating)
 
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }
 
-export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}, phase: accuracyPhaseId = "middlegame", opponentRating?: number | null) {
+export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}, phase: accuracyPhaseId = "middlegame", opponentRating?: number | null, playerRating?: number | null) {
     if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES || totalRatedMoves < ratedMoves) return null
 
-    // Phases share the game's prior in proportion to the moves played in them,
-    // and add their own prior on top. The extra endgame weight is what keeps
-    // simplified positions from reading as 2000+ Elo after a handful of moves.
-    const share = totalRatedMoves > 0 ? ratedMoves / totalRatedMoves : 1
-    const priorMoves = PRIOR_MOVES * share + PHASE_PRIOR_MOVES[phase]
-    const base = accuracyToBaseElo(accuracy)
-    const shrunkBase = (base * ratedMoves + PRIOR_RATING * priorMoves) / (ratedMoves + priorMoves)
+    // Quality from a phase is noisier than full-game quality, and endgames
+    // saturate most, so each phase adds its own prior moves on top of the
+    // game prior. This keeps a few safe moves in a simplified endgame from
+    // reading as 2000+ Elo.
     const eventFactor = ratedMoves / (ratedMoves + PHASE_EVENT_PRIOR)
-    const rating = adjustEloForOpponent(shrunkBase + getRatingAdjustment(events) * eventFactor, opponentRating)
+    const quality = accuracyToBaseElo(accuracy) + getRatingAdjustment(events) * eventFactor
+    const rating = blendWithRatingPrior(quality, ratedMoves, opponentRating, playerRating, PHASE_PRIOR_MOVES[phase] * 2)
 
     return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
 }

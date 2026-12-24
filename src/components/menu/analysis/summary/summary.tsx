@@ -39,6 +39,7 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
     const whiteRating = parsePlayerRating(players[0]?.elo)
     const blackRating = parsePlayerRating(players[1]?.elo)
     const opponentRatings = useMemo(() => ({ w: blackRating, b: whiteRating }), [blackRating, whiteRating])
+    const playerRatings = useMemo(() => ({ w: whiteRating, b: blackRating }), [whiteRating, blackRating])
 
     const facts = useMemo(() => buildReviewFacts({ moves, players, result, openingName }), [moves, players, result, openingName])
     const keyMoments = useMemo(() => getKeyMoments(moves), [moves])
@@ -162,7 +163,7 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
                 totalMoves={totalMoves}
                 onJumpToMove={index => jumpToMove(index, false)}
             />
-            <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} players={players} events={accuracyModel.events} opponentRatings={opponentRatings} />
+            <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} players={players} events={accuracyModel.events} opponentRatings={opponentRatings} playerRatings={playerRatings} />
             {facts.length ? (
                 <div className="w-[85%] bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-1">
                     <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">Game review</span>
@@ -195,7 +196,7 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
             <hr className="border-neutral-600 w-[85%]" />
             <RatingCount moves={moves} />
             <hr className="border-neutral-600 w-[85%]" />
-            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} phaseEvents={accuracyModel.phaseEvents} events={accuracyModel.events} opponentRatings={opponentRatings} />
+            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} phaseEvents={accuracyModel.phaseEvents} events={accuracyModel.events} opponentRatings={opponentRatings} playerRatings={playerRatings} />
             <div className="w-[85%] bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-2">
                 <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">Review tools</span>
                 <div className="flex flex-row flex-wrap gap-2">
