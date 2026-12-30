@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
     fetchReportArchives,
-    fetchReportMonthDayCounts,
+    fetchReportMonthDayStats,
     reportDayFromKey,
     REPORT_RANGES,
     ReportError,
@@ -13,7 +13,7 @@ import { DEFAULT_DEPTH, DEPTH_LEVELS } from "@/engine/depth"
 import { SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import type { SkillLookbackGame } from "@/engine/skillIndex"
 import DepthPicker from "@/components/depth/depthPicker"
-import type { ReportArchive, ReportGame, ReportRange } from "@/engine/playerReport"
+import type { ReportArchive, ReportDayStats, ReportGame, ReportRange } from "@/engine/playerReport"
 import { scanReportGames } from "./reportScan"
 import type { ScanCurrentGame } from "./reportScan"
 import ReportCalendar from "./reportCalendar"
@@ -103,7 +103,7 @@ export default function PlayerReport() {
     const [skippedDetails, setSkippedDetails] = useState<{ url: string, opponent: string, reason: string }[]>([])
     const [error, setError] = useState<string | null>(null)
     const [calendarArchives, setCalendarArchives] = useState<ReportArchive[]>([])
-    const [calendarCounts, setCalendarCounts] = useState<Record<string, number>>({})
+    const [calendarStats, setCalendarStats] = useState<Record<string, ReportDayStats>>({})
     const [calendarLoaded, setCalendarLoaded] = useState<Record<string, boolean>>({})
     const [calendarLoadingMonth, setCalendarLoadingMonth] = useState<string | null>(null)
     const [calendarFailedMonth, setCalendarFailedMonth] = useState<string | null>(null)
@@ -142,13 +142,9 @@ export default function PlayerReport() {
         setCalendarLoadingMonth(month)
         setCalendarFailedMonth(null)
 
-        void fetchReportMonthDayCounts(archive, controller.signal, { username: calendarPlayer, timeClass })
-            .then(dayCounts => {
-                setCalendarCounts(previous => {
-                    const merged = { ...previous }
-                    for (const [key, count] of Object.entries(dayCounts)) merged[key] = (merged[key] ?? 0) + count
-                    return merged
-                })
+        void fetchReportMonthDayStats(archive, controller.signal, { username: calendarPlayer, timeClass })
+            .then(dayStats => {
+                setCalendarStats(previous => ({ ...previous, ...dayStats }))
                 setCalendarLoaded(previous => ({ ...previous, [month]: true }))
             })
             .catch(() => {
@@ -192,7 +188,7 @@ export default function PlayerReport() {
             calendarRequestRef.current = null
             setCalendarPlayer(player)
             setCalendarArchives(archives)
-            setCalendarCounts({})
+            setCalendarStats({})
             setCalendarLoaded({})
             setCalendarLoadingMonth(null)
             setCalendarFailedMonth(null)
@@ -266,7 +262,7 @@ export default function PlayerReport() {
         if (calendarPlayer) {
             calendarAbortRef.current?.abort()
             calendarRequestRef.current = null
-            setCalendarCounts({})
+            setCalendarStats({})
             setCalendarLoaded({})
             setCalendarLoadingMonth(null)
             setCalendarFailedMonth(null)
@@ -306,7 +302,7 @@ export default function PlayerReport() {
                 calendarRequestRef.current = null
                 setCalendarPlayer("")
                 setCalendarArchives([])
-                setCalendarCounts({})
+                setCalendarStats({})
                 setCalendarLoaded({})
                 setCalendarLoadingMonth(null)
                 setCalendarFailedMonth(null)
@@ -485,7 +481,7 @@ export default function PlayerReport() {
         if (calendarPlayer && resumeTimeClass !== timeClass) {
             calendarAbortRef.current?.abort()
             calendarRequestRef.current = null
-            setCalendarCounts({})
+            setCalendarStats({})
             setCalendarLoaded({})
             setCalendarLoadingMonth(null)
             setCalendarFailedMonth(null)
@@ -594,7 +590,7 @@ export default function PlayerReport() {
 
                 <p className="text-xs text-foregroundGrey">
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
-                    The Time class buttons limit the report and the calendar counts to bullet, blitz or rapid games; All keeps every time class.
+                    The Time class buttons limit the report and the calendar totals to bullet, blitz or rapid games; All keeps every time class.
                     The Game calendar button loads the player&apos;s months before a scan, so you can pick a day or a week first.
                     A day or week picked there scans only its own games in the report list. A one-day report estimates the {SKILL_WINDOW_DAYS}-day skill window from that day and the win/loss results of earlier games, without scanning them. A week or a full range also scans the earlier games in the {SKILL_WINDOW_DAYS} days before the newest game, so the skill index matches the all-time graph.
                     A repeat range or a calendar day from an earlier scan is not searched again.
@@ -693,7 +689,7 @@ export default function PlayerReport() {
                 <div ref={calendarSectionRef} className="scroll-mt-4">
                     <ReportCalendar
                         months={calendarMonths}
-                        counts={calendarCounts}
+                        stats={calendarStats}
                         loadedMonths={calendarLoaded}
                         loadingMonth={calendarLoadingMonth}
                         failedMonth={calendarFailedMonth}

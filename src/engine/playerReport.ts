@@ -45,6 +45,7 @@ export interface ChessComGame {
     end_time: number,
     rated: boolean,
     time_class: string,
+    time_control?: string,
     rules: string,
     white: ChessComPlayerSide,
     black: ChessComPlayerSide,
@@ -409,23 +410,140 @@ export interface ReportDayCountOptions {
     timeClass?: string,
 }
 
-export async function fetchReportMonthDayCounts(archive: ReportArchive, signal: AbortSignal, options: ReportDayCountOptions = {}): Promise<Record<string, number>> {
-    const response = await fetchJsonCached<{ games: ChessComGame[] }>(archive.url, signal)
-    const games = Array.isArray(response.games) ? response.games : []
-    const counts: Record<string, number> = {}
-    const player = options.username?.trim()
-    const timeClass = options.timeClass && options.timeClass !== "all" ? options.timeClass : null
+export interface ReportDayStats {
+    games: number,
+    wins: number,
+    draws: number,
+    losses: number,
+    ratedGames: number,
+    // Estimated seconds of live play. Daily games have no playable clock.
+    timeSeconds: number,
+    // Net rating change across the rated games of the day.
+    eloChange: number | null,
+    opponentRatingTotal: number,
+    opponentRatingGames: number,
+    // Rating after the last game of the day.
+    rating: number | null,
+}
 
-    for (const game of games) {
-        if (!isStandardGame(game)) continue
-        if (player && !isPlayerGame(game, player)) continue
-        if (timeClass && game.time_class !== timeClass) continue
+const CLOCK_PATTERN = /\[%clk (\d+):(\d{2}):(\d{2}(?:\.\d+)?)\]/g
 
-        const key = reportDayKey(game.end_time * 1000)
-        counts[key] = (counts[key] ?? 0) + 1
+function parseClock(match: RegExpExecArray) {
+    return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+}
+
+// "600" or "180+2". Daily controls such as "1/86400" return null.
+function parseLiveTimeControl(value: string | undefined) {
+    if (!value || value.includes("/")) return null
+    const [basePart, incrementPart] = value.split("+")
+    const base = Number(basePart)
+    if (!Number.isFinite(base) || base <= 0) return null
+    const increment = incrementPart === undefined ? 0 : Number(incrementPart)
+    return { base, increment: Number.isFinite(increment) && increment > 0 ? increment : 0 }
+}
+
+// Wall-clock time of a live game. Chess.com PGNs store each side's clock after
+// every move. Each side used its base time plus its increments minus its last
+// clock, so the game lasted about the sum of both used times. Without clocks,
+// use the base time plus 40 moves of increment.
+function estimateGameSeconds(game: ChessComGame) {
+    if (game.time_class === "daily") return 0
+    const control = parseLiveTimeControl(game.time_control)
+    if (!control) return 0
+
+    const clocks: number[] = []
+    CLOCK_PATTERN.lastIndex = 0
+    let match = CLOCK_PATTERN.exec(game.pgn)
+    while (match) {
+        clocks.push(parseClock(match))
+        match = CLOCK_PATTERN.exec(game.pgn)
     }
 
-    return counts
+    if (clocks.length >= 2) {
+        const finalSum = clocks[clocks.length - 1] + clocks[clocks.length - 2]
+        const seconds = 2 * control.base + control.increment * clocks.length - finalSum
+        if (seconds > 0) return seconds
+    }
+
+    return control.base + control.increment * 40
+}
+
+export async function fetchReportMonthDayStats(archive: ReportArchive, signal: AbortSignal, options: ReportDayCountOptions = {}): Promise<Record<string, ReportDayStats>> {
+    const response = await fetchJsonCached<{ games: ChessComGame[] }>(archive.url, signal)
+    const games = Array.isArray(response.games) ? response.games : []
+    const stats: Record<string, ReportDayStats> = {}
+    const player = options.username?.trim()
+    const playerKey = player?.toLowerCase()
+    const timeClass = options.timeClass && options.timeClass !== "all" ? options.timeClass : null
+    const filtered = games.filter(game => {
+        if (!isStandardGame(game)) return false
+        if (player && !isPlayerGame(game, player)) return false
+        if (timeClass && game.time_class !== timeClass) return false
+        return true
+    }).sort((a, b) => a.end_time - b.end_time)
+    // Ratings are separate for each time class, so each class keeps its own
+    // last rating after a rated game.
+    const lastRatingByClass = new Map<string, number>()
+
+    for (const game of filtered) {
+        const isWhite = !playerKey || game.white.username.trim().toLowerCase() === playerKey
+        const own = isWhite ? game.white : game.black
+        const opponent = isWhite ? game.black : game.white
+        const result = getResult(game, isWhite ? "w" : "b")
+        const key = reportDayKey(game.end_time * 1000)
+        const day = stats[key] ?? {
+            games: 0,
+            wins: 0,
+            draws: 0,
+            losses: 0,
+            ratedGames: 0,
+            timeSeconds: 0,
+            eloChange: null,
+            opponentRatingTotal: 0,
+            opponentRatingGames: 0,
+            rating: null,
+        }
+        stats[key] = day
+
+        day.games++
+        if (result === "win") day.wins++
+        else if (result === "draw") day.draws++
+        else day.losses++
+        day.timeSeconds += estimateGameSeconds(game)
+
+        if (opponent.rating > 0) {
+            day.opponentRatingTotal += opponent.rating
+            day.opponentRatingGames++
+        }
+        if (own.rating > 0) day.rating = own.rating
+
+        if (game.rated) {
+            day.ratedGames++
+            const rating = own.rating
+            const previous = lastRatingByClass.get(game.time_class)
+            let delta = 0
+
+            if (rating > 0 && opponent.rating > 0) {
+                if (previous !== undefined) {
+                    delta = rating - previous
+                } else {
+                    // The month has no earlier rated game of this time class.
+                    // Estimate the first change with the Elo formula.
+                    const score = result === "win" ? 1 : result === "draw" ? 0.5 : 0
+                    delta = 20 * (score - expectedScoreFor(rating, opponent.rating))
+                }
+            }
+
+            day.eloChange = (day.eloChange ?? 0) + delta
+            if (rating > 0) lastRatingByClass.set(game.time_class, rating)
+        }
+    }
+
+    for (const day of Object.values(stats)) {
+        if (day.eloChange !== null) day.eloChange = Math.round(day.eloChange)
+    }
+
+    return stats
 }
 
 function isStandardGame(game: ChessComGame) {
