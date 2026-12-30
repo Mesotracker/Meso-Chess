@@ -185,6 +185,17 @@ function openingTheme(name: string) {
 // Replay the game and keep the deepest book position. That gives the most
 // specific name for the line that was actually played. The positions are kept
 // so a suggestion can skip a line that the player already reached.
+// The name of the last book position in a list of FENs, for callers that have
+// already read the game.
+export function findOpeningInPositions(fens: string[], index: OpeningBookIndex): string | null {
+    for (let i = fens.length - 1; i >= 0; i--) {
+        const name = index.byPosition.get(positionKey(fens[i]))
+        if (name) return name
+    }
+
+    return null
+}
+
 export function findOpening(pgn: string, index: OpeningBookIndex): { name: string, positions: string[] } | null {
     const chess = new Chess()
 

@@ -55,7 +55,42 @@ const CURRENT_RATINGS = [
     "forced",
 ] as const
 
-const SERIALIZED_PREFIX = "v2:"
+// The order used before the Chess.com labels came back. "good" then covered
+// Excellent moves and "basic" covered Good moves and Inaccuracies.
+const V2_PREFIX = "v2:"
+const V2_RATINGS = [
+    "critical",
+    "blunder",
+    "mistake",
+    "basic",
+    "book",
+    "good",
+    "best",
+    "tactical",
+    "great",
+    "tricky",
+    "genius",
+    "tacticalBrilliant",
+    "terminalBrilliant",
+    "forced",
+] as const
+
+const SERIALIZED_PREFIX = "v3:"
+
+function fromMergedLabels(old: { mistake: boolean, basic: boolean, good: boolean }) {
+    return { mistake: old.mistake, miss: old.mistake, inaccuracy: old.basic, good: old.basic, excellent: old.good }
+}
+
+function migrateV2Ratings(serialized: string) {
+    const values = serialized.split('')
+    if (values.length !== V2_RATINGS.length) throw new Error('Invalid serialized ratings')
+
+    const { basic, good, mistake, ...rest } = Object.fromEntries(
+        V2_RATINGS.map((rating, i) => [rating, values[i] === '1'])
+    ) as Record<typeof V2_RATINGS[number], boolean>
+
+    return { ...defaultUsedRatings, ...rest, ...fromMergedLabels({ basic, good, mistake }) }
+}
 
 function serializeRatings(usedRatings: usedRatings) {
     return SERIALIZED_PREFIX + RATING_ORDER.map(rating => usedRatings[rating] ? 1 : 0).join('')
@@ -73,10 +108,8 @@ function migrateCurrentRatings(serialized: string) {
         ...defaultUsedRatings,
         critical: current.critical,
         blunder: current.blunder,
-        mistake: current.mistake,
-        basic: current.basic,
+        ...fromMergedLabels(current),
         book: current.book,
-        good: current.good,
         best: current.best,
         tactical: current.tactical,
         great: current.great,
@@ -100,10 +133,12 @@ function migrateOldRatings(serialized: string) {
         ...defaultUsedRatings,
         critical: true,
         blunder: old.blunder,
-        mistake: old.mistake || old.miss,
-        basic: old.good || old.inaccuracy,
+        miss: old.miss,
+        mistake: old.mistake,
+        inaccuracy: old.inaccuracy,
         book: old.book,
-        good: old.excellent,
+        good: old.good,
+        excellent: old.excellent,
         best: old.best,
         tactical: old.best,
         great: old.great,
@@ -127,6 +162,8 @@ function unserializeRatings(serialized: string) {
 
         return unserialized
     }
+
+    if (serialized.startsWith(V2_PREFIX)) return migrateV2Ratings(serialized.slice(V2_PREFIX.length))
 
     const values = serialized.split('').map(Number)
 
@@ -157,10 +194,8 @@ function migratePreviousRatings(serialized: string) {
         ...defaultUsedRatings,
         critical: previous.critical,
         blunder: previous.blunder,
-        mistake: previous.mistake,
-        basic: previous.basic,
+        ...fromMergedLabels(previous),
         book: previous.book,
-        good: previous.good,
         best: previous.best,
         tactical: previous.bestFork || previous.bestPin,
         great: previous.great,

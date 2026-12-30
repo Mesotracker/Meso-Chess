@@ -1,6 +1,6 @@
 import { memo } from "react"
 import { moveRating } from "@/engine/stockfish"
-import { accuracyPhases, accuracyToElo, accuracyToPhaseElo, avg, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, RATING_PRIOR_MOVES, RATING_PRIOR_OPPONENT_WEIGHT, RATING_PRIOR_PLAYER_WEIGHT, ratingEventCounts, accuracyPhaseId, phaseEventCounts } from "@/engine/accuracy"
+import { accuracyPhases, accuracyToElo, accuracyToPhaseElo, groupAccuracy, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, getRatingPhase, MIN_RATED_MOVES, PRIOR_RATING, RATING_PRIOR_MOVES, RATING_PRIOR_OPPONENT_WEIGHT, RATING_PRIOR_PLAYER_WEIGHT, ratingEventCounts, accuracyPhaseId, phaseEventCounts } from "@/engine/accuracy"
 import RatingBox from "./ratingBox"
 import RatingSVG from "@/components/svg/rating"
 
@@ -39,8 +39,8 @@ function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: 
         const hasRatings = Boolean(opponentRating || playerRating)
         const prior = hasRatings
             ? ` The result is blended with a prior from the players' ratings: ${RATING_PRIOR_OPPONENT_WEIGHT * 100}% opponent rating and ${RATING_PRIOR_PLAYER_WEIGHT * 100}% own rating when both are known, with more weight on the prior in short games (${RATING_PRIOR_MOVES} prior moves).`
-            : ` Short games lean toward ${BASE_ELO_ANCHOR} Elo until the players' ratings are known.`
-        return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, basic moves cost a little, mistakes, blunders and critical moves cost more.${prior} ${count} rated moves.`
+            : ` Short games lean toward ${PRIOR_RATING} Elo until the players' ratings are known.`
+        return `Base rating from accuracy (${BASE_ACCURACY_ANCHOR}% is about ${BASE_ELO_ANCHOR} Elo), then adjusted for the moves played: brilliants and great moves add, inaccuracies cost a little, mistakes, misses, blunders and critical moves cost more.${prior} ${count} rated moves.`
     }
 
     function phaseCell(phaseId: accuracyPhaseId, color: "w" | "b") {
@@ -52,7 +52,7 @@ function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: 
             return <span className="text-xs font-bold text-foregroundGrey" title={`Needs at least ${MIN_RATED_MOVES} rated moves (has ${count}).`}>-</span>
         }
 
-        const accuracyValue = avg(values)
+        const accuracyValue = groupAccuracy(values)
         const elo = accuracyToPhaseElo(accuracyValue, count, rated[color], phaseEvents[phaseId][color], phaseId, opponentRatings[color], playerRatings[color])
         const label = PHASES.find(entry => entry.id === phaseId)?.label ?? phaseId
         const caption = `${label} accuracy: ${phase.accuracy}% over ${count} rated moves${elo !== null ? ` · ${elo} Elo` : ""}`

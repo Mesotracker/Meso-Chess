@@ -1,4 +1,5 @@
 import { BISHOP, Chess, Color, KING, Move, PAWN, PieceSymbol, QUEEN, ROOK, Square } from "chess.js"
+import { boardAt, legalMoves } from "./fastBoard"
 
 export const PIECE_VALUES: Record<PieceSymbol, number> = {
     p: 1,
@@ -180,7 +181,7 @@ function isForkRefuted(after: Chess, move: Move) {
     const forker = after.get(move.to)
     if (!forker) return true
 
-    const captures = after.moves({ verbose: true }).filter(capture => capture.to === move.to)
+    const captures = legalMoves(after).filter(capture => capture.to === move.to)
     if (!captures.length) return false
 
     const defenders = after.attackers(move.to, move.color)
@@ -208,7 +209,7 @@ export function getForkMoves(fen: string) {
 }
 
 export function isForkMove(move: Move) {
-    return getForkTargets(new Chess(move.after), move.to, move.color).length >= 2
+    return getForkTargets(boardAt(move.after), move.to, move.color).length >= 2
 }
 
 export interface DiscoveredAttack {
@@ -275,7 +276,7 @@ function findDiscoveredAttacks(chess: Chess, color: Color, through: Square, excl
 }
 
 export function getDiscoveredAttacks(move: Move) {
-    return findDiscoveredAttacks(new Chess(move.after), move.color, move.from, move.to)
+    return findDiscoveredAttacks(boardAt(move.after), move.color, move.from, move.to)
 }
 
 /**
@@ -283,7 +284,7 @@ export function getDiscoveredAttacks(move: Move) {
  * creates: forks, pins, skewers, discovered attacks and new threats.
  */
 export function getTacticalMotifs(move: Move): TacticalMotifs {
-    const after = new Chess(move.after)
+    const after = boardAt(move.after)
     const enemyColor = opposite(move.color)
     const motifs: TacticalMotifs = {
         forks: getForkTargets(after, move.to, move.color),
@@ -315,7 +316,7 @@ export function getTacticalMotifs(move: Move): TacticalMotifs {
     // A threat is only news when the piece did not already attack that square
     // before the move. The king is left out because that is a check.
     if (motifs.forks.length) {
-        const before = new Chess(move.before)
+        const before = boardAt(move.before)
         const alreadyAttacked = new Set(getForkTargets(before, move.from, move.color).map(target => target.square))
         motifs.threats = motifs.forks.filter(target => target.type !== KING && !alreadyAttacked.has(target.square))
     }
@@ -334,9 +335,9 @@ export interface HangingMajor {
  * Looks at both completely undefended pieces and favorable exchanges.
  */
 export function getWinningMajorCapture(afterFen: string, moverColor: Color): HangingMajor | undefined {
-    const chess = new Chess(afterFen)
+    const chess = boardAt(afterFen)
     const enemyColor = opposite(moverColor)
-    const legalMoves = chess.moves({ verbose: true })
+    let replies: ReturnType<typeof legalMoves> | undefined
 
     let best: HangingMajor | undefined
 
@@ -348,8 +349,9 @@ export function getWinningMajorCapture(afterFen: string, moverColor: Color): Han
             const attackers = chess.attackers(piece.square, enemyColor)
             if (!attackers.length) continue
 
+            const legalReplies = replies ??= legalMoves(chess)
             const legalAttackers = attackers.filter(attacker => {
-                return legalMoves.some(move => move.from === attacker && move.to === piece.square)
+                return legalReplies.some(move => move.from === attacker && move.to === piece.square)
             })
 
             if (!legalAttackers.length) continue

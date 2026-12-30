@@ -10,6 +10,8 @@ export default {
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/errors/**/*.{js,ts,jsx,tsx,mdx}",
+    // The label colors are class names stored with the move ratings.
+    "./src/engine/ratings.ts",
   ],
   theme: {
     extend: {
@@ -25,6 +27,7 @@ export default {
         placeholder: "var(--placeholder)",
 
         backgroundBox: "var(--backgroundBox)",
+        backgroundPanel: "var(--backgroundPanel)",
         backgroundBoxDarker: "var(--backgroundBoxDarker)",
         backgroundBoxHover: "var(--backgroundBoxHover)",
         backgroundBoxBox: "var(--backgroundBoxBox)",
@@ -56,7 +59,6 @@ export default {
         highlightBest: "var(--highlightBest)",
         highlightExcellent: "var(--highlightExcellent)",
         highlightGood: "var(--highlightGood)",
-        highlightBasic: "var(--highlightBasic)",
         highlightBook: "var(--highlightBook)",
         highlightInaccuracy: "var(--highlightInaccuracy)",
         highlightMistake: "var(--highlightMistake)",

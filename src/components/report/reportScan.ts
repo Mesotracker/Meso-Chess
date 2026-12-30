@@ -4,7 +4,7 @@ import {
     fetchReportGames,
     fetchReportOpenings,
     fetchReportPriorRatedGames,
-    getCachedReportGame,
+    getCachedReportGames,
     reportTerminationForPlayer,
     REPORT_RANGES,
     ReportError,
@@ -14,6 +14,7 @@ import { SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import type { SkillLookbackGame } from "@/engine/skillIndex"
 import {
     createReviewPool,
+    MAX_POOL_WORKERS,
     getEngineSettings,
     prepareStockfish,
     reportBookNodeBudgetForDepth,
@@ -201,7 +202,8 @@ export async function scanReportGames(
             // workers run several positions at once and keep the scan fast.
             // Phones have several cores. Use up to four single-threaded
             // workers so a mobile scan runs positions in parallel.
-            const createdPool = await withTimeout(createReviewPool(created, settings, signal, 4, true), ENGINE_TIMEOUT, signal)
+            const poolLimit = settings.isMobile ? 4 : Math.min(MAX_POOL_WORKERS, Math.max(4, cores - 1))
+            const createdPool = await withTimeout(createReviewPool(created, settings, signal, poolLimit, true), ENGINE_TIMEOUT, signal)
             pool = createdPool
 
             if (signal.aborted) {
@@ -355,10 +357,24 @@ export async function scanReportGames(
         resetEtaClock()
         startEtaClock()
 
+        const savedGames = await getCachedReportGames(targets.map(game => game.url), depth, player)
+
         for (let i = 0; i < targets.length; i++) {
             if (signal.aborted) throw new ReportError("Report cancelled.")
 
             const game = targets[i]
+            const cached = savedGames.get(game.url)
+
+            if (cached) {
+                // Older saved games predate the end reason. Add it from the
+                // archive record so no game needs a new engine scan.
+                analyzedByUrl.set(game.url, { ...cached, termination: reportTerminationForPlayer(game, player) })
+                cachedHits++
+                callbacks.onCachedCount?.(cachedHits)
+                reportProgress(((i + 1) / total) * 100, true)
+                continue
+            }
+
             const opponent = game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username
             callbacks.onCurrentGame?.({
                 index: i + 1,
@@ -370,19 +386,6 @@ export async function scanReportGames(
             })
 
             try {
-                const cached = await getCachedReportGame(game.url, depth, player)
-                if (signal.aborted) throw new ReportError("Report cancelled.")
-
-                if (cached) {
-                    // Older saved games predate the end reason. Add it from the
-                    // archive record so no game needs a new engine scan.
-                    analyzedByUrl.set(game.url, { ...cached, termination: reportTerminationForPlayer(game, player) })
-                    cachedHits++
-                    callbacks.onCachedCount?.(cachedHits)
-                    reportProgress(((i + 1) / total) * 100, true)
-                    continue
-                }
-
                 await ensureEngine()
 
                 const activeWorker = worker as Worker | null

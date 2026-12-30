@@ -89,12 +89,12 @@ export default function SandboxPanel() {
 
     if (!sandbox) {
         return (
-            <div className="bg-backgroundBox rounded-borderRoundness px-3 py-2 w-full flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-foregroundGrey min-w-0">
+            <div className="bg-backgroundBox rounded-borderRoundness px-3 py-1.5 w-full flex items-center justify-between gap-2">
+                <span className="text-xs text-foregroundGrey min-w-0 truncate">
                     <span className="text-[11px] uppercase tracking-wide font-extrabold text-foreground mr-2">Sandbox</span>
-                    Play out a different continuation and rate every move.
+                    Play out your own line and rate every move.
                 </span>
-                <button type="button" onClick={() => analyzeContext.sandboxActions.current.enter()} className={buttonClass(true)}>Enter sandbox</button>
+                <button type="button" onClick={() => analyzeContext.sandboxActions.current.enter()} className={`${buttonClass(false)} shrink-0`}>Enter sandbox</button>
             </div>
         )
     }

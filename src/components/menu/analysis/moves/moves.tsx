@@ -13,14 +13,12 @@ export const RATING_TEXT_COLORS = RATING_ORDER.reduce((colors, rating) => {
     return colors
 }, {} as Record<moveRating, string>)
 
-const IMPORTANT_RATINGS: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'tricky', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
+const IMPORTANT_RATINGS: moveRating[] = ['critical', 'blunder', 'miss', 'mistake', 'inaccuracy', 'great', 'tricky', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
 
 function getRating(moveNumber: number, rating: moveRating | undefined, prevRating: moveRating | undefined, nextRating: moveRating | undefined, lastBookMove: number): { rating: moveRating, textClass: string } | undefined {
     if (!rating) return
 
     if (moveNumber === lastBookMove) return { rating, textClass: RATING_TEXT_COLORS[rating] }
-
-    if (rating === 'best' && prevRating === 'basic') return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
     if (IMPORTANT_RATINGS.includes(rating)) return { rating, textClass: RATING_TEXT_COLORS[rating] }
 
@@ -39,6 +37,7 @@ export default function Moves(props: { moves: move[], overallGameComment: string
     const { moves, overallGameComment, container, moveNumber, setMoveNumber, setAnimation, setForward, customLine, analyzingMove, showKeyMomentNav = true } = props
 
     const moveListRef = useRef<HTMLUListElement>(null)
+    const headerRef = useRef<HTMLDivElement>(null)
 
     const firstMoveBlack = moves[1]?.color === WHITE
 
@@ -108,8 +107,11 @@ export default function Moves(props: { moves: move[], overallGameComment: string
 
         const rowRect = row.getBoundingClientRect()
         const scrollerRect = scroller.getBoundingClientRect()
-        if (rowRect.top < scrollerRect.top + padding) {
-            scroller.scrollTo({ top: scroller.scrollTop + (rowRect.top - scrollerRect.top) - padding, behavior })
+        const header = headerRef.current
+        const headerHeight = header && window.getComputedStyle(header).position === "sticky" ? header.offsetHeight : 0
+        const visibleTop = scrollerRect.top + headerHeight
+        if (rowRect.top < visibleTop + padding) {
+            scroller.scrollTo({ top: scroller.scrollTop + (rowRect.top - visibleTop) - padding, behavior })
         } else if (rowRect.bottom > scrollerRect.bottom - padding) {
             scroller.scrollTo({ top: scroller.scrollTop + (rowRect.bottom - scrollerRect.bottom) + padding, behavior })
         }
@@ -140,6 +142,8 @@ export default function Moves(props: { moves: move[], overallGameComment: string
 
     return (
         <div className="flex flex-col gap-3 items-center w-full">
+            {/* The move comment stays in view while the list scrolls under it. */}
+            <div ref={headerRef} className="vertical:sticky vertical:top-0 vertical:z-10 vertical:bg-backgroundPanel vertical:pb-2 w-full flex flex-col items-center gap-3">
             <div className="w-full flex flex-col items-center gap-1.5">
                 {showKeyMomentNav && customLine.moveNumber < 0 && keyMoments.length > 0 ? (
                     <div className="w-[85%] flex flex-row items-center justify-between gap-2 text-[11px] font-bold text-foregroundGrey">
@@ -176,12 +180,13 @@ export default function Moves(props: { moves: move[], overallGameComment: string
                     currentPosition={analyzingMove ? undefined : move}
                 />
             </div>
-            <div style={{ display: previousMove ? '' : 'none' }} className="bg-backgroundBoxDarker w-full">
+            <div style={{ display: previousMove && previousMove.bestMoveSan !== move?.san ? '' : 'none' }} className="bg-backgroundBoxDarker w-full">
                 <div className="w-[85%] font-extrabold text-highlightBest mx-auto flex flex-row items-center gap-2 py-2">
                     <FormatEval best smaller evaluation={previousMove?.previousStaticEvals?.[0] ?? ["cp", "0"]} white={(previousMove?.color ?? WHITE) === WHITE} />
                     <RatingSVG rating="best" size={22} />
                     {previousMove?.bestMoveSan ? `Best move here: ${previousMove.bestMoveSan}` : "Best move here"}
                 </div>
+            </div>
             </div>
             <ul ref={moveListRef} className="gap-y-1 w-[85%] select-none flex flex-col">
                 {turns.map((turn, i) => (

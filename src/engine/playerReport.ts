@@ -1,10 +1,11 @@
-import { accuracyToElo, accuracyToPhaseElo, avg, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
+import { accuracyToElo, accuracyToPhaseElo, groupAccuracy, getAccuracyModel, MIN_RATED_MOVES, ratingEventCounts } from "./accuracy"
 import type { accuracyStateSummary } from "./accuracy"
 import { buildEstimatedSkillSummary, buildSkillSummary } from "./skillIndex"
 import type { ReportSkillSummary, SkillLookbackGame } from "./skillIndex"
-import { cacheGet, cacheSet } from "./cache"
-import { findOpening, getOpeningBookIndex } from "./openings"
+import { cacheGet, cacheGetMany, cacheSet } from "./cache"
+import { findOpeningInPositions, getOpeningBookIndex } from "./openings"
 import { expectedScoreFor, performanceRatingFromScore, standardDeviation } from "./ratingStats"
+import { winChance } from "./expectedPoints"
 import { createEngineWorker, openings, parsePGNWithPool } from "./stockfish"
 import type { ParsePGNOptions } from "./stockfish"
 import type { move } from "./stockfish"
@@ -665,7 +666,7 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
-export const REPORT_ANALYSIS_VERSION = 16
+export const REPORT_ANALYSIS_VERSION = 17
 
 // How much to trust one game's accuracy. Short games and light scans are
 // noisy, and a move that was checked again with a larger search is a stronger
@@ -692,9 +693,25 @@ function reportGameCacheKey(url: string, depth: number, username: string) {
 
 export async function getCachedReportGame(url: string, depth: number, username: string): Promise<ReportGame | null> {
     const cached = await cacheGet<ReportGame>(reportGameCacheKey(url, depth, username))
-    if (!cached || cached.url !== url) return null
-    if (cached.opponent.trim().toLowerCase() === username.trim().toLowerCase()) return null
-    return cached
+    return cached && isSavedGameFor(cached, url, username) ? cached : null
+}
+
+function isSavedGameFor(cached: ReportGame, url: string, username: string) {
+    return cached.url === url && cached.opponent.trim().toLowerCase() !== username.trim().toLowerCase()
+}
+
+// Saved analysis for a whole scan in one read, keyed by game URL. Reading the
+// games one by one costs a database round trip each.
+export async function getCachedReportGames(urls: string[], depth: number, username: string): Promise<Map<string, ReportGame>> {
+    const saved = await cacheGetMany<ReportGame>(urls.map(url => reportGameCacheKey(url, depth, username)))
+    const games = new Map<string, ReportGame>()
+
+    for (const url of urls) {
+        const cached = saved.get(reportGameCacheKey(url, depth, username))
+        if (cached && isSavedGameFor(cached, url, username)) games.set(url, cached)
+    }
+
+    return games
 }
 
 function playerWinChance(entry: move, color: "w" | "b"): number | null {
@@ -710,7 +727,7 @@ function playerWinChance(entry: move, color: "w" | "b"): number | null {
     if (pawns >= 10) return 1
     if (pawns <= -10) return 0
 
-    return 1 / (1 + Math.pow(10, -pawns / 4))
+    return winChance(pawns)
 }
 
 export async function analyzeReportGame(worker: Worker | Worker[], game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void, options?: ParsePGNOptions): Promise<ReportGame> {
@@ -725,7 +742,7 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
     const playerSide = isWhite ? game.white : game.black
 
     const workers = Array.isArray(worker) ? worker : [worker]
-    const { moves } = await parsePGNWithPool(workers, game.pgn, depth, openings, progress => onProgress?.(progress), signal, undefined, options)
+    const { moves } = await parsePGNWithPool(workers, game.pgn, depth, openings, progress => onProgress?.(progress), signal, undefined, options?.lite ? { ...options, onlyColor: color } : options)
     const model = getAccuracyModel(moves)
 
     const ratedMoves = model.rated[color]
@@ -741,13 +758,13 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
         const values = model.phases[phase][color]
         const phaseEvents = model.phaseEvents[phase][color]
         const moves = values.length
-        const phaseAccuracy = moves >= MIN_RATED_MOVES ? avg(values) : null
+        const phaseAccuracy = moves >= MIN_RATED_MOVES ? groupAccuracy(values) : null
 
         return {
             accuracy: phaseAccuracy,
             elo: phaseAccuracy === null ? null : accuracyToPhaseElo(phaseAccuracy, moves, ratedMoves, phaseEvents, phase, opponent.rating, playerSide.rating),
             moves,
-            mistakes: phaseEvents.mistake ?? 0,
+            mistakes: (phaseEvents.mistake ?? 0) + (phaseEvents.miss ?? 0),
             blunders: phaseEvents.blunder ?? 0,
             games: phaseAccuracy === null ? 0 : 1,
         }
@@ -762,7 +779,7 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
         if (chance <= 0.25) reachedLosing = true
     }
 
-    const openingName = findOpening(game.pgn, getOpeningBookIndex(openings))?.name ?? null
+    const openingName = findOpeningInPositions(moves.slice(1).map(entry => entry.fen), getOpeningBookIndex(openings))
     // A parsed move's color is the side to move after it, so the player made
     // the moves where the stored color is the other side.
     const verifiedMoves = moves.filter(entry => entry.verified && entry.color !== color).length
@@ -788,7 +805,8 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
             middlegame: summarizePhase("middlegame"),
             endgame: summarizePhase("endgame"),
         },
-        mistakes: events.mistake ?? 0,
+        // A miss is a mistake that let the opponent off, so it counts here too.
+        mistakes: (events.mistake ?? 0) + (events.miss ?? 0),
         blunders: events.blunder ?? 0,
         criticals: events.critical ?? 0,
         acpl: model.acpl[color],
@@ -1141,7 +1159,7 @@ export function summarizeReport(games: ReportGame[], skillGames?: ReportGame[], 
     }
 
     const errorCount = games.reduce((total, game) => {
-        return total + (game.moveCounts.mistake ?? 0) + (game.moveCounts.blunder ?? 0) + (game.moveCounts.critical ?? 0)
+        return total + (game.moveCounts.mistake ?? 0) + (game.moveCounts.miss ?? 0) + (game.moveCounts.blunder ?? 0) + (game.moveCounts.critical ?? 0)
     }, 0)
 
     const winOpportunities = games.filter(game => game.reachedWinning)

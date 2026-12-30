@@ -1,3 +1,4 @@
+import { winChance } from "./expectedPoints"
 import type { moveRating } from "./ratings"
 
 export interface AccuracyMove {
@@ -9,6 +10,8 @@ export interface AccuracyMove {
     // True when the move delivered checkmate. The winner is the side that
     // just moved, which is stored in the sign of whiteEval.
     checkmate?: boolean,
+    // Expected points lost, set by the move rating.
+    pointsLost?: number,
 }
 
 type Board = ({ type: string, color: 'w' | 'b' } | null)[][]
@@ -60,19 +63,12 @@ const SMOOTHING = 0.4
 const ACCURACY_SCALE = 103.1668
 const ACCURACY_DECAY = 0.04354
 const ACCURACY_OFFSET = 3.1669
-const MISSED_MATE_ACCURACY_CAP = 55
-// A forced mate scores by distance, not as a flat 100% win. Mate in 1 is a sure
-// win, and each extra move lowers the win chance by one point, down to a cap.
-// The losing side gets the same small edge back, so a slow mate costs a little
-// accuracy and a quick one scores higher.
-const MATE_DISTANCE_STEP = 0.01
-const MATE_MAX_DISTANCE = 20
 
-// Game rating calibration. Accuracy sets the base of the scale (90% accuracy is
-// around 2400 Elo) and the moves actually played nudge it up or down. Accuracy
+// Game rating calibration. Accuracy sets the base of the scale (70% accuracy is
+// around 1000 Elo, which is what players at that rating score on Chess.com) and the moves actually played nudge it up or down. Accuracy
 // already reflects the cost of errors, so the move deltas are small: brilliants
-// and great moves add a little, basic moves cost a little, and mistakes,
-// blunders and critical moves cost more. The result is then blended with a
+// and great moves add a little, inaccuracies cost a little, and mistakes,
+// misses, blunders and critical moves cost more. The result is then blended with a
 // prior built from the two players' ratings.
 export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
     terminalBrilliant: 80,
@@ -82,20 +78,22 @@ export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
     tricky: 0,
     tactical: 5,
     best: 3,
+    excellent: 0,
     good: 0,
     book: 0,
     forced: 0,
-    basic: -3,
+    inaccuracy: -6,
     mistake: -20,
+    miss: -20,
     blunder: -50,
     critical: -70,
 }
 
 export const MAX_RATING_BONUS = 240
 export const MAX_RATING_PENALTY = 300
-export const BASE_ACCURACY_ANCHOR = 90
-export const BASE_ELO_ANCHOR = 2400
-export const BASE_ELO_GROWTH = 0.045
+export const BASE_ACCURACY_ANCHOR = 70
+export const BASE_ELO_ANCHOR = 1000
+export const BASE_ELO_GROWTH = 0.065
 export const PRIOR_MOVES = 6
 export const PRIOR_RATING = 1000
 export const MIN_ELO = 100
@@ -152,22 +150,20 @@ export function avg(values: number[]) {
     return values.reduce((total, value) => total + value, 0) / values.length
 }
 
-// Win chance for White when one side has a forced mate in N moves. The step
-// gets smaller than a normal eval edge on purpose: the mate is still forced,
-// so only the distance changes how sure the win is.
-function mateWinProbabilityForWhite(mateInWhite: number) {
-    const distance = Math.min(Math.max(Math.abs(mateInWhite), 1), MATE_MAX_DISTANCE)
-    const edge = MATE_DISTANCE_STEP * (distance - 1)
-    return mateInWhite > 0 ? 1 - edge : edge
+// A plain mean of move accuracies reads about 16 points higher than the score
+// Chess.com shows for the same game. This exponent was fitted on 396 public
+// Chess.com games from 100 to 3200 Elo that carry Chess.com's own accuracy,
+// and it removes that gap at every rating level.
+const GAME_ACCURACY_EXPONENT = 2.25
+
+export function meanToGameAccuracy(mean: number) {
+    return 100 * Math.pow(clamp(mean, 0, 100) / 100, GAME_ACCURACY_EXPONENT)
 }
 
-// A missed mate costs more when the mate was close. The cap is lower for a
-// mate in 1 or 2 because the chance was clear.
-function missedMateAccuracyCap(mateBefore: number) {
-    const distance = Math.abs(mateBefore)
-    if (distance <= 1) return 45
-    if (distance === 2) return 50
-    return MISSED_MATE_ACCURACY_CAP
+// Accuracy of a group of moves, such as a phase, on the same scale as the
+// accuracy of a whole game.
+export function groupAccuracy(moveAccuracies: number[]) {
+    return meanToGameAccuracy(avg(moveAccuracies))
 }
 
 export function evalToWhiteWinProbability(move: AccuracyMove): number | null {
@@ -175,13 +171,13 @@ export function evalToWhiteWinProbability(move: AccuracyMove): number | null {
 
     if (move.mateInWhite !== undefined && move.mateInWhite !== null) {
         if (move.mateInWhite === 0) return null
-        return mateWinProbabilityForWhite(move.mateInWhite)
+        return move.mateInWhite > 0 ? 1 : 0
     }
 
     if (move.whiteEval === undefined || move.whiteEval === null) return null
 
     const clampedEval = clamp(move.whiteEval, -10, 10)
-    return 1 / (1 + Math.pow(10, -clampedEval / 4))
+    return winChance(clampedEval)
 }
 
 function winProbabilityForMover(move: AccuracyMove, mover: 'w' | 'b') {
@@ -189,12 +185,6 @@ function winProbabilityForMover(move: AccuracyMove, mover: 'w' | 'b') {
     if (whiteProbability === null) return null
 
     return mover === 'w' ? whiteProbability : 1 - whiteProbability
-}
-
-function mateForMover(move: AccuracyMove, mover: 'w' | 'b') {
-    if (move.mateInWhite === undefined || move.mateInWhite === null) return null
-
-    return mover === 'w' ? move.mateInWhite : -move.mateInWhite
 }
 
 // Evaluation in pawns from the mover's point of view. Mate is treated as a
@@ -230,17 +220,8 @@ export function getMoveAccuracy(previousMove: AccuracyMove, currentMove: Accurac
     // Lichess-style accuracy curve: a 10% win-probability drop is already a
     // significant error, so the loss is measured in percentage points and
     // decays exponentially instead of being subtracted linearly.
-    const winProbabilityDrop = Math.max(0, moverBefore - moverAfter) * 100
-    let accuracy = ACCURACY_SCALE * Math.exp(-ACCURACY_DECAY * winProbabilityDrop) - ACCURACY_OFFSET
-
-    // A missed forced mate often looks harmless in centipawns, so cap it
-    // explicitly when the mover had mate and no longer has one. A close mate
-    // costs more than a long one. Delivering checkmate is not a missed mate.
-    const mateBefore = mateForMover(previousMove, mover)
-    const mateAfter = mateForMover(currentMove, mover)
-    if (!currentMove.checkmate && mateBefore !== null && mateBefore > 0 && (mateAfter === null || mateAfter <= 0)) {
-        accuracy = Math.min(accuracy, missedMateAccuracyCap(mateBefore))
-    }
+    const winProbabilityDrop = (currentMove.pointsLost ?? Math.max(0, moverBefore - moverAfter)) * 100
+    const accuracy = ACCURACY_SCALE * Math.exp(-ACCURACY_DECAY * winProbabilityDrop) - ACCURACY_OFFSET
 
     return {
         accuracy: clamp(accuracy, 0, 100),
@@ -318,7 +299,7 @@ function smoothSeries(points: AccuracyPoint[]) {
         const block = points.slice(i, i + blockSize)
         blocks.push({
             moveNumber: block[Math.floor(block.length / 2)].moveNumber,
-            accuracy: avg(block.map(point => point.accuracy)),
+            accuracy: groupAccuracy(block.map(point => point.accuracy)),
         })
     }
 
@@ -404,8 +385,8 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
     }
 
     const total = {
-        w: weighted.w.weight ? weighted.w.value / weighted.w.weight : 0,
-        b: weighted.b.weight ? weighted.b.value / weighted.b.weight : 0,
+        w: weighted.w.weight ? meanToGameAccuracy(weighted.w.value / weighted.w.weight) : 0,
+        b: weighted.b.weight ? meanToGameAccuracy(weighted.b.value / weighted.b.weight) : 0,
     }
 
     function summarizeState(color: 'w' | 'b'): accuracyStateSummary {
@@ -413,7 +394,7 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
 
         for (const id of ["ahead", "equal", "behind"] as const) {
             result[id] = {
-                accuracy: stateWeights[color][id] ? stateSums[color][id] / stateWeights[color][id] : null,
+                accuracy: stateWeights[color][id] ? meanToGameAccuracy(stateSums[color][id] / stateWeights[color][id]) : null,
                 moves: stateMoves[color][id],
             }
         }
@@ -440,10 +421,10 @@ export function getAccuracyModel(moves: AccuracyMove[]): AccuracyModel {
 }
 
 export function accuracyToBaseElo(accuracy: number) {
-    // Exponential curve anchored at 90% accuracy = 2400 Elo, so every extra
-    // accuracy point is worth more the better the game already is.
+    // Exponential curve, so every extra accuracy point is worth more the better
+    // the game already is. Accuracy cannot tell players apart above the cap.
     const normalized = clamp(accuracy, 0, 100)
-    return BASE_ELO_ANCHOR * Math.exp(BASE_ELO_GROWTH * (normalized - BASE_ACCURACY_ANCHOR))
+    return Math.min(MAX_ELO, BASE_ELO_ANCHOR * Math.exp(BASE_ELO_GROWTH * (normalized - BASE_ACCURACY_ANCHOR)))
 }
 
 export function getRatingAdjustment(events: ratingEventCounts = {}) {
@@ -542,14 +523,15 @@ export function getSkillLevel(elo: number): skillLevel {
 export function getRatingPhase(accuracy: number[]): { rating: moveRating | null, accuracy: string | null } {
     if (accuracy.length < MIN_RATED_MOVES) return { rating: null, accuracy: null }
 
-    const average = avg(accuracy)
+    const average = groupAccuracy(accuracy)
 
     let rating: moveRating
-    if (average >= 92) rating = 'great'
-    else if (average >= 85) rating = 'best'
-    else if (average >= 75) rating = 'good'
-    else if (average >= 60) rating = 'basic'
-    else if (average >= 42) rating = 'mistake'
+    if (average >= 95) rating = 'great'
+    else if (average >= 88) rating = 'best'
+    else if (average >= 78) rating = 'excellent'
+    else if (average >= 66) rating = 'good'
+    else if (average >= 54) rating = 'inaccuracy'
+    else if (average >= 38) rating = 'mistake'
     else if (average >= 22) rating = 'blunder'
     else rating = 'critical'
 

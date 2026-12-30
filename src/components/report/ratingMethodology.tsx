@@ -27,18 +27,18 @@ const PADDING = { left: 46, right: 14, top: 14, bottom: 26 }
 const INNER_WIDTH = WIDTH - PADDING.left - PADDING.right
 const INNER_HEIGHT = HEIGHT - PADDING.top - PADDING.bottom
 
-const BASE_MAX = 4000
-const BASE_TICKS = [1000, 2000, 3000, 4000]
+const BASE_MAX = 3000
+const BASE_TICKS = [500, 1000, 1500, 2000, 2500, 3000]
 const BASE_ACCURACY_TICKS = [50, 60, 70, 75, 80, 90, 100]
 
 const SAMPLE_MAX = 2400
 const SAMPLE_TICKS = [600, 1200, 1800, 2400]
 const SAMPLE_MOVE_TICKS = [3, 15, 30, 45, 60]
-const SAMPLE_ACCURACIES = [70, 80, 90]
+const SAMPLE_ACCURACIES = [60, 75, 85]
 const SAMPLE_CLASSES = ["stroke-evaluationBarWhite", "stroke-highlightGreat", "stroke-backgroundBoxBoxHighlightedHover"]
 const SAMPLE_FILL_CLASSES = ["fill-evaluationBarWhite", "fill-highlightGreat", "fill-backgroundBoxBoxHighlightedHover"]
 
-const EVENT_ORDER: moveRating[] = ["terminalBrilliant", "tacticalBrilliant", "genius", "great", "tactical", "best", "basic", "mistake", "blunder", "critical"]
+const EVENT_ORDER: moveRating[] = ["terminalBrilliant", "tacticalBrilliant", "genius", "great", "tactical", "best", "inaccuracy", "mistake", "miss", "blunder", "critical"]
 const EVENT_ROW = 22
 const EVENT_HEIGHT = EVENT_ORDER.length * EVENT_ROW + 18
 const EVENT_ZERO = 270
@@ -74,8 +74,7 @@ const SAMPLE_CURVES = SAMPLE_ACCURACIES.map(accuracy => {
     return points.join(" ")
 })
 
-const BASE_AT_90 = Math.round(accuracyToBaseElo(90))
-const BASE_AT_100 = Math.round(accuracyToBaseElo(100))
+const BASE_AT_80 = Math.round(accuracyToBaseElo(80))
 const EVENT_MAX = Math.max(...EVENT_ORDER.map(rating => Math.abs(RATING_EVENT_DELTAS[rating] ?? 0)))
 
 function ChartCard(props: { title: string, caption: string, children: React.ReactNode }) {
@@ -124,7 +123,7 @@ export default function RatingMethodology(props: { className?: string, username?
 
                 <ChartCard
                     title="Accuracy → base rating"
-                    caption={`The base curve is anchored at ${BASE_ACCURACY_ANCHOR}% accuracy = ${BASE_ELO_ANCHOR} Elo and grows exponentially. ${Math.round((Math.exp(BASE_ELO_GROWTH) - 1) * 1000) / 10}% per accuracy point: 90% is about ${BASE_AT_90} Elo, 100% about ${BASE_AT_100}. The final rating is capped at ${MAX_ELO} Elo.`}
+                    caption={`The base curve is anchored at ${BASE_ACCURACY_ANCHOR}% accuracy = ${BASE_ELO_ANCHOR} Elo and grows exponentially. ${Math.round((Math.exp(BASE_ELO_GROWTH) - 1) * 1000) / 10}% per accuracy point: 80% is about ${BASE_AT_80} Elo. It stops at ${MAX_ELO} Elo, because accuracy alone cannot tell players apart above that.`}
                 >
                     <div className="w-full overflow-x-auto">
                     <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Base rating curve by accuracy">
@@ -238,16 +237,17 @@ export default function RatingMethodology(props: { className?: string, username?
                     <div className="bg-backgroundBoxBox rounded-borderRoundness p-3 flex flex-col gap-2">
                         <h3 className="font-extrabold text-foreground">Accuracy and limits</h3>
                         <ul className="text-xs text-foregroundGrey leading-relaxed list-disc pl-4 flex flex-col gap-1">
-                            <li>Move accuracy is based on the drop in win probability: 103.17 × e^(−0.0435 × drop) − 3.17, where the drop is measured in percentage points. Forced mates score by distance: mate in 1 is a 100% win chance and each extra move lowers it by one point. A missed mate is capped at 45 for mate in 1, 50 for mate in 2 and 55 for longer mates.</li>
-                            <li>Game accuracy is a weighted average of those moves, so a single blunder costs more than several small inaccuracies.</li>
+                            <li>Move accuracy is based on the drop in win probability: 103.17 × e^(−0.0435 × drop) − 3.17, where the drop is measured in percentage points. A forced mate counts as a 100% win chance, and the engine&apos;s first choice always scores 100.</li>
+                            <li>Move labels use the expected points a move loses, with the limits Chess.com publishes: Excellent up to 0.02, Good up to 0.05, Inaccuracy up to 0.10, Mistake up to 0.20 and Blunder above that. A Miss is an error of at least 0.10 right after the opponent&apos;s own error, when the game goes back to about where it was. A Great move turns the game after an opponent error, or is the only good move in the position (full reviews only). Tactical, Critical and the brilliant types are extra detail on this site: they count as Best, Blunder and Brilliant.</li>
+                            <li>Game accuracy is a weighted average of those moves, then set to the Chess.com scale. That last step was fitted on 396 public Chess.com games that carry Chess.com&apos;s own accuracy. On single games the average difference is about 7 points.</li>
                             <li>The report scans at the depth level you choose (8, 12 or 16), the main analysis uses its own depth setting, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
                             <li>Deeper scans see more tactics, so the same game can get a different accuracy and rating at each depth. The comparison above measures that change on your own games.</li>
                             <li>When both ratings are known, move quality is blended with a prior of {RATING_PRIOR_OPPONENT_WEIGHT * 100}% opponent rating and {RATING_PRIOR_PLAYER_WEIGHT * 100}% own rating. With only one rating known, that rating is the prior, and {PRIOR_RATING} Elo is the fallback. The prior counts as {RATING_PRIOR_MOVES} rated moves, so a 30-move game takes 40% of its weight from move quality. This follows how Chess.com adjusts game ratings toward the players&apos; ratings, and still separates how a 900-rated player and a 2200-rated player would beat the same 300-rated opponent.</li>
                             <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
                             <li>Each game has a confidence badge: low, medium or high. It uses the number of rated moves, the scan depth and how many of your moves were checked again with a larger search. Treat low-confidence games as rough estimates.</li>
                             <li>A Tricky move is a Good move or an Inaccuracy (0.02 to 0.10 expected points lost) that puts the opponent in a hard spot: a sacrifice or a tactical threat such as a fork, pin, skewer, discovered attack or mate threat. Retreats and simple recaptures do not count, and the engine&apos;s best move must not make the same kind of threat. Chess.com also checks whether players at your rating would play the move; this site uses one rule for all ratings.</li>
-                            <li>Report scans check every candidate brilliant and sacrifice again with a larger engine search. A game review also checks its key moves: mistakes, blunders, critical errors and great moves. The deeper rating and evaluation replace the lighter ones. A move counts as book only when the position before it is in the opening book (or it is the first move) and the move stays in the book.</li>
-                            <li>A brilliant is a good piece sacrifice, as on Chess.com: the move is close to the best, it does not leave you clearly worse, and you were not already completely winning. The margins are wide so good practical sacrifices count. A sacrifice does not need a check or an immediate tactic, so quiet sacrifices count. Report scans check every candidate brilliant again with a larger engine search, so a shallow sacrifice blunder does not count as a brilliant.</li>
+                            <li>Report scans check every candidate brilliant and sacrifice again with a larger engine search. A game review also checks its key moves: mistakes, misses, blunders and great moves. The deeper rating and evaluation replace the lighter ones. A move counts as book only when the position before it is in the opening book (or it is the first move) and the move stays in the book.</li>
+                            <li>A brilliant is a good piece sacrifice, as on Chess.com: the move is the best or nearly the best (at most 0.02 expected points lost), it does not leave you clearly worse, and you were not already completely winning. The offer has to cost at least two pawns of material after the best reply, and an old offer that was not taken does not count twice. A sacrifice does not need a check or an immediate tactic, so quiet sacrifices count. Report scans check every candidate brilliant again with a larger engine search, so a shallow sacrifice blunder does not count as a brilliant.</li>
                             <li>ACPL (average centipawn loss) is the mean drop in engine evaluation on your rated moves, in hundredths of a pawn. Book and forced moves are left out, and a single move loss is capped at 1000 centipawns.</li>
                             <li>Conversion is the share of games won after you reached a 75% win chance. Comeback is the share of points scored after you fell below a 25% win chance.</li>
                             <li>Performance rating is your average opponent rating plus the FIDE score-to-points table. Score vs expectation compares your actual score with the FIDE expected score from pre-game ratings. Both use rated games only.</li>

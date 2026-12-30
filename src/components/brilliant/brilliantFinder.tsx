@@ -464,7 +464,7 @@ export default function BrilliantFinder() {
             <div className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-1">
                 <h2 className="font-extrabold text-foreground">How to read this</h2>
                 <p className="text-xs text-foregroundGrey leading-relaxed">
-                    A &ldquo;great&rdquo; move punishes an opponent error, while a brilliant is a sound sacrifice or a forced-mate finish. A missed chance appears only when the move actually played was rated Basic or worse and the engine&apos;s top move was a sound sacrifice (missed brilliant) or punished an error (missed great). If a move was rated Best or Good, it is never called missed. Low depth keeps the scan fast, so treat the list as a highlight reel, not a full review.
+                    A &ldquo;great&rdquo; move punishes an opponent error, while a brilliant is a sound sacrifice or a forced-mate finish. A missed chance appears only when the move actually played was rated Inaccuracy or worse and the engine&apos;s top move was a sound sacrifice (missed brilliant) or punished an error (missed great). If a move was rated Best, Excellent or Good, it is never called missed. Low depth keeps the scan fast, so treat the list as a highlight reel, not a full review.
                 </p>
             </div>
         </div>
