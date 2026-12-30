@@ -259,15 +259,16 @@ export default function CompareSection(props: {
     }
 
     // The main report can cover a longer range. Cut it to the compare window
-    // so both players are judged on the same recent games. The skill lookback
-    // stays, because the skill index needs the 30 days before the window.
+    // so both players are judged on the same recent games. Keep the skill
+    // window (the 30 days before the newest game) for the skill trend, not the
+    // compare window length on top of it.
     const firstSummary = useMemo(() => {
         if (sliceWindow || compareRange === range) return summary
         if (compareDays === null || compareDays <= 0) return summary
 
         const cutoff = Date.now() - compareDays * DAY_MS
         const windowGames = summary.games.filter(game => game.endTime >= cutoff)
-        const skillStart = cutoff - (SKILL_WINDOW_DAYS + compareDays + 2) * DAY_MS
+        const skillStart = Date.now() - (SKILL_WINDOW_DAYS + 2) * DAY_MS
         const windowSkillGames = skillGames.filter(game => game.endTime >= skillStart)
 
         return summarizeReport(windowGames, windowSkillGames)

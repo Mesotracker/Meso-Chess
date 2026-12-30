@@ -68,12 +68,12 @@ const MISSED_MATE_ACCURACY_CAP = 55
 const MATE_DISTANCE_STEP = 0.01
 const MATE_MAX_DISTANCE = 20
 
-// Game rating calibration. Accuracy sets the base of the scale (90% accuracy is
-// around 2400 Elo) and the moves actually played nudge it up or down. Accuracy
-// already reflects the cost of errors, so the move deltas are small: brilliants
-// and great moves add a little, basic moves cost a little, and mistakes,
-// blunders and critical moves cost more. The result is then blended with a
-// prior built from the two players' ratings.
+// Fallback game rating calibration for games with no pre-game rating. Accuracy
+// sets the base of the scale (90% accuracy is around 2400 Elo) and the moves
+// actually played nudge it up or down. Accuracy already reflects the cost of
+// errors, so the move deltas are small: brilliants and great moves add a
+// little, basic moves cost a little, and mistakes, blunders and critical moves
+// cost more.
 export const RATING_EVENT_DELTAS: Partial<Record<moveRating, number>> = {
     terminalBrilliant: 80,
     tacticalBrilliant: 70,
@@ -100,32 +100,52 @@ export const PRIOR_MOVES = 6
 export const PRIOR_RATING = 1000
 export const MIN_ELO = 100
 export const MAX_ELO = 3000
-// Game rating prior. Chess.com pulls a game rating toward the players' own
-// ratings, so a sharp win between two low-rated players does not read as a
-// master game. The opponent's rating gets 75% of the prior and the player's
-// own rating 25%. With 45 prior moves, a 30-move game takes 40% of its weight
-// from move quality and the rest from the prior, and short games lean more on
-// the prior. Move quality still separates how a 900-rated player and a
-// 2200-rated player would win against the same 300-rated opponent.
-export const RATING_PRIOR_MOVES = 45
-export const RATING_PRIOR_OPPONENT_WEIGHT = 0.75
-export const RATING_PRIOR_PLAYER_WEIGHT = 0.25
+// Chess.com Game Rating (its "performance rating") compares the quality of the
+// moves with what is expected from a player at their own rating. The estimate
+// starts at the player's pre-game rating plus GAME_RATING_OFFSET and moves by
+// how far the game accuracy lies from the typical accuracy for that rating.
+// Typical accuracy and its spread come from about 4,000 Chess.com rapid and
+// blitz games. Accuracy scatters a lot between games of low-rated players and
+// little between games of masters, so one accuracy point is worth more Elo at a
+// high rating. Short games move less because their accuracy is noisier, and a
+// single game can move at most GAME_RATING_SHIFT_LIMIT Elo from the anchor.
+export const GAME_RATING_OFFSET = 105
+export const GAME_RATING_SHIFT_LIMIT = 900
+export const GAME_RATING_PRIOR_SD = 725
+const ACCURACY_PER_ELO = 0.008
+const TYPICAL_RATED_MOVES = 30
+const TYPICAL_ACCURACY: [number, number][] = [
+    [200, 65.7],
+    [600, 70.4],
+    [1000, 73.6],
+    [1400, 76.8],
+    [1800, 79.8],
+    [2200, 83.2],
+    [2600, 86.0],
+    [3000, 88.0],
+]
+const ACCURACY_SPREAD: [number, number][] = [
+    [200, 18.0],
+    [600, 15.1],
+    [1000, 12.3],
+    [1400, 11.5],
+    [1800, 11.0],
+    [2200, 9.6],
+    [2600, 7.5],
+    [3000, 7.4],
+]
 
 export type accuracyPhaseId = "opening" | "middlegame" | "endgame"
 
-// Phase ratings need extra evidence. Short phases are noisy and endgame
-// accuracy saturates in simplified positions (almost any safe move keeps a
-// winning evaluation), so these priors keep each phase close to the 1000
-// baseline until enough moves back up the estimate.
+// A phase has fewer moves than the full game, so it is noisier. Its shift is
+// damped by moves / (moves + PHASE_PRIOR_MOVES[phase]). The endgame gets the
+// most damping because accuracy saturates in simplified positions, where
+// almost any safe move keeps a winning evaluation.
 export const PHASE_PRIOR_MOVES: Record<accuracyPhaseId, number> = {
     opening: 2,
     middlegame: 4,
     endgame: 7,
 }
-
-// A single brilliant in a ten-move phase should not move that phase by its full
-// game-sized reward, so phase move events are damped by ratedMoves / (ratedMoves + this).
-export const PHASE_EVENT_PRIOR = 8
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), max)
@@ -475,46 +495,67 @@ function validRating(value?: number | null): number | null {
     return typeof value === "number" && isFinite(value) && value > 0 ? value : null
 }
 
-// The prior the game rating is pulled toward. When both ratings are known the
-// opponent's rating carries most of the weight, with the player's own rating
-// as a smaller anchor. If a rating is missing, the other one is used alone,
-// and PRIOR_RATING is the fallback when neither is known.
-export function ratingPriorFor(opponentRating?: number | null, playerRating?: number | null) {
-    const opponent = validRating(opponentRating)
-    const player = validRating(playerRating)
-    if (opponent !== null && player !== null) return opponent * RATING_PRIOR_OPPONENT_WEIGHT + player * RATING_PRIOR_PLAYER_WEIGHT
-    if (opponent !== null) return opponent
-    if (player !== null) return player
-    return PRIOR_RATING
+function interpolateTable(table: [number, number][], x: number) {
+    if (x <= table[0][0]) return table[0][1]
+    for (let i = 0; i < table.length - 1; i++) {
+        const [xLow, yLow] = table[i]
+        const [xHigh, yHigh] = table[i + 1]
+        if (x <= xHigh) return yLow + ((x - xLow) / (xHigh - xLow)) * (yHigh - yLow)
+    }
+    return table[table.length - 1][1]
 }
 
-function blendWithRatingPrior(quality: number, ratedMoves: number, opponentRating?: number | null, playerRating?: number | null, extraPriorMoves = 0) {
-    const prior = ratingPriorFor(opponentRating, playerRating)
-    const reliability = ratedMoves / (ratedMoves + RATING_PRIOR_MOVES + extraPriorMoves)
-    return prior + reliability * (quality - prior)
+// Typical game accuracy for a player at this rating.
+export function typicalAccuracyFor(rating: number) {
+    return interpolateTable(TYPICAL_ACCURACY, rating)
+}
+
+// Elo per accuracy point above or below typical accuracy for a game with this
+// many rated moves.
+export function accuracySlopeFor(rating: number, ratedMoves: number) {
+    const spread = interpolateTable(ACCURACY_SPREAD, rating) * Math.sqrt(TYPICAL_RATED_MOVES / Math.max(1, ratedMoves))
+    const priorVariance = GAME_RATING_PRIOR_SD ** 2
+    return (priorVariance * ACCURACY_PER_ELO) / (priorVariance * ACCURACY_PER_ELO ** 2 + spread ** 2)
+}
+
+function anchoredRating(accuracy: number, ratedMoves: number, anchor: number, damping = 1) {
+    const shift = accuracySlopeFor(anchor, ratedMoves) * (accuracy - typicalAccuracyFor(anchor)) * damping
+    return anchor + GAME_RATING_OFFSET + GAME_RATING_SHIFT_LIMIT * Math.tanh(shift / GAME_RATING_SHIFT_LIMIT)
+}
+
+function roundRating(rating: number) {
+    return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
+}
+
+// The player's own rating is the anchor; the opponent's rating is the fallback
+// when the player's rating is missing. No anchor means the accuracy base curve.
+function ratingAnchorFor(opponentRating?: number | null, playerRating?: number | null) {
+    return validRating(playerRating) ?? validRating(opponentRating)
 }
 
 export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEventCounts = {}, opponentRating?: number | null, playerRating?: number | null) {
     if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES) return 0
 
-    const quality = accuracyToBaseElo(accuracy) + getRatingAdjustment(events)
-    const rating = blendWithRatingPrior(quality, ratedMoves, opponentRating, playerRating)
+    const anchor = ratingAnchorFor(opponentRating, playerRating)
+    const rating = anchor !== null
+        ? anchoredRating(accuracy, ratedMoves, anchor)
+        : accuracyToBaseElo(accuracy) + getRatingAdjustment(events)
 
-    return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
+    return roundRating(rating)
 }
 
 export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}, phase: accuracyPhaseId = "middlegame", opponentRating?: number | null, playerRating?: number | null) {
     if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES || totalRatedMoves < ratedMoves) return null
 
-    // Quality from a phase is noisier than full-game quality, and endgames
-    // saturate most, so each phase adds its own prior moves on top of the
-    // game prior. This keeps a few safe moves in a simplified endgame from
-    // reading as 2000+ Elo.
-    const eventFactor = ratedMoves / (ratedMoves + PHASE_EVENT_PRIOR)
-    const quality = accuracyToBaseElo(accuracy) + getRatingAdjustment(events) * eventFactor
-    const rating = blendWithRatingPrior(quality, ratedMoves, opponentRating, playerRating, PHASE_PRIOR_MOVES[phase] * 2)
+    const anchor = ratingAnchorFor(opponentRating, playerRating)
+    if (anchor !== null) {
+        const damping = ratedMoves / (ratedMoves + PHASE_PRIOR_MOVES[phase])
+        return roundRating(anchoredRating(accuracy, ratedMoves, anchor, damping))
+    }
 
-    return Math.round(clamp(rating, MIN_ELO, MAX_ELO) / 25) * 25
+    const priorMoves = PHASE_PRIOR_MOVES[phase]
+    const quality = accuracyToBaseElo(accuracy) + getRatingAdjustment(events)
+    return roundRating((quality * ratedMoves + PRIOR_RATING * priorMoves) / (ratedMoves + priorMoves))
 }
 
 export const SKILL_LEVELS = ["Novice", "Beginner", "Intermediate", "Club", "Advanced", "Candidate Master", "Grandmaster", "Super Grandmaster"] as const

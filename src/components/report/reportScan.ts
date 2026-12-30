@@ -247,11 +247,12 @@ export async function scanReportGames(
             return { games: [], skillGames: [], skipped: 0, skippedDetails: [], archives: fetched.archives, priorRatedGames: null }
         }
 
-        // The skill index always covers its full rolling window up to the
-        // newest game. Fetch the games before the range that the window needs,
-        // so Past day, 7 days, All time and a picked calendar day or week show
-        // the same index for that day. A calendar slice keeps only its own
-        // games in the report list; the lookback games feed the skill index.
+        // The skill index needs the SKILL_WINDOW_DAYS days that end at the
+        // newest game in the scan. Fetch only that window before the range, so
+        // Past day, 7 days, All time and a picked calendar day or week show the
+        // same index for that day without scanning extra days of older games.
+        // A calendar slice keeps only its own games in the report list; the
+        // lookback games feed the skill index.
         const withSkillWindow = options.includeSkillWindow !== false
         const allTime = range === "all" && !rangeWindow
         // A one-day report estimates the skill window from its own games and
@@ -268,9 +269,7 @@ export async function scanReportGames(
         const rangeDays = rangeWindow
             ? Math.max(1, Math.ceil((rangeWindow.end - rangeWindow.start) / DAY_MS))
             : REPORT_RANGES.find(option => option.id === range)?.days ?? SKILL_WINDOW_DAYS
-        const skillStart = rangeWindow
-            ? rangeWindow.start - (SKILL_WINDOW_DAYS + 2) * DAY_MS
-            : newestEnd - (SKILL_WINDOW_DAYS + rangeDays + 2) * DAY_MS
+        const skillStart = (rangeWindow ? rangeWindow.end : newestEnd) - (SKILL_WINDOW_DAYS + 2) * DAY_MS
         const scopeStart = rangeWindow ? rangeWindow.start : Date.now() - rangeDays * DAY_MS
         const extraEnd = rangeWindow ? rangeWindow.start : Math.min(Date.now(), scopeStart + DAY_MS)
         let extraGames: ChessComGame[] = []

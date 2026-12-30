@@ -4,17 +4,16 @@ import {
     BASE_ACCURACY_ANCHOR,
     BASE_ELO_ANCHOR,
     BASE_ELO_GROWTH,
+    GAME_RATING_OFFSET,
+    GAME_RATING_SHIFT_LIMIT,
     MAX_ELO,
     MAX_RATING_BONUS,
     MAX_RATING_PENALTY,
     MIN_ELO,
-    PHASE_EVENT_PRIOR,
     PHASE_PRIOR_MOVES,
     PRIOR_RATING,
     RATING_EVENT_DELTAS,
-    RATING_PRIOR_MOVES,
-    RATING_PRIOR_OPPONENT_WEIGHT,
-    RATING_PRIOR_PLAYER_WEIGHT,
+    typicalAccuracyFor,
 } from "@/engine/accuracy"
 import { RATING_META } from "@/engine/ratings"
 import type { moveRating } from "@/engine/ratings"
@@ -112,19 +111,18 @@ export default function RatingMethodology(props: { className?: string, username?
 
             <div className="mt-4 flex flex-col gap-3">
                 <p className="text-sm text-foregroundGrey leading-relaxed">
-                    Every move is compared with the engine&apos;s evaluation. The rating is an estimate built from four things: the accuracy of the moves,
-                    how many moves were actually rated, the kind of moves that were played, and the two players&apos; ratings. Move quality gives a base rating.
-                    That base is blended with a prior built from the ratings: {RATING_PRIOR_OPPONENT_WEIGHT * 100}% opponent rating and {RATING_PRIOR_PLAYER_WEIGHT * 100}% own rating when both are known,
-                    or the known rating alone. A 30-move game gets about 40% of its weight from move quality; short games lean more on the prior.
-                    This follows how Chess.com pulls game ratings toward the players&apos; ratings, so a sharp win between two 500-rated players does not read as a master game,
-                    while a 2200-level win and a 900-level win against the same 300-rated opponent still read differently. The effect of flashy moves and errors is capped.
+                    Every move is compared with the engine&apos;s evaluation. A game rating (also called performance rating) starts at the player&apos;s pre-game rating
+                    plus {GAME_RATING_OFFSET} Elo and moves by how far the game&apos;s accuracy is from the typical accuracy for that rating: about {typicalAccuracyFor(1000).toFixed(1)}% at 1000 Elo
+                    and {typicalAccuracyFor(1800).toFixed(1)}% at 1800 Elo. Short games move less because one game&apos;s accuracy is noisier, and one game can move at most
+                    {" "}{GAME_RATING_SHIFT_LIMIT} Elo from the anchor. When the player&apos;s rating is missing, the opponent&apos;s rating is used. When neither rating is known,
+                    accuracy maps to a base rating with the move adjustments below. This follows how Chess.com&apos;s Game Rating compares your moves with what is expected at your rating.
                 </p>
 
                 <DepthComparison username={username} />
 
                 <ChartCard
                     title="Accuracy → base rating"
-                    caption={`The base curve is anchored at ${BASE_ACCURACY_ANCHOR}% accuracy = ${BASE_ELO_ANCHOR} Elo and grows exponentially. ${Math.round((Math.exp(BASE_ELO_GROWTH) - 1) * 1000) / 10}% per accuracy point: 90% is about ${BASE_AT_90} Elo, 100% about ${BASE_AT_100}. The final rating is capped at ${MAX_ELO} Elo.`}
+                    caption={`Used when neither player has a rating. The base curve is anchored at ${BASE_ACCURACY_ANCHOR}% accuracy = ${BASE_ELO_ANCHOR} Elo and grows exponentially. ${Math.round((Math.exp(BASE_ELO_GROWTH) - 1) * 1000) / 10}% per accuracy point: 90% is about ${BASE_AT_90} Elo, 100% about ${BASE_AT_100}. The final rating is capped at ${MAX_ELO} Elo.`}
                 >
                     <div className="w-full overflow-x-auto">
                     <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Base rating curve by accuracy">
@@ -148,7 +146,7 @@ export default function RatingMethodology(props: { className?: string, username?
 
                 <ChartCard
                     title="How sample size changes the estimate"
-                    caption={`This chart assumes both players are rated ${PRIOR_RATING} Elo. The prior counts as ${RATING_PRIOR_MOVES} rated moves, so a 3-move game stays close to the prior and a 60-move game shows more of the move-quality rating.`}
+                    caption={`This chart assumes the player is rated ${PRIOR_RATING} Elo (the anchor) and the typical accuracy for that rating is ${typicalAccuracyFor(PRIOR_RATING).toFixed(1)}%. Short games stay closer to the anchor because a few moves are a noisy accuracy sample, and longer games move further when accuracy is above or below typical.`}
                 >
                     <div className="w-full overflow-x-auto">
                     <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Estimated rating by number of rated moves">
@@ -176,7 +174,7 @@ export default function RatingMethodology(props: { className?: string, username?
 
                 <ChartCard
                     title="What the moves themselves are worth"
-                    caption={`Rated moves adjust the base. Rewards are capped at +${MAX_RATING_BONUS} per game and penalties at -${MAX_RATING_PENALTY}, so one brilliant or one disaster cannot dominate the whole estimate.`}
+                    caption={`Used when neither player has a rating. Rated moves adjust the base. Rewards are capped at +${MAX_RATING_BONUS} per game and penalties at -${MAX_RATING_PENALTY}, so one brilliant or one disaster cannot dominate the whole estimate.`}
                 >
                     <div className="w-full overflow-x-auto">
                     <svg viewBox={`0 0 ${WIDTH} ${EVENT_HEIGHT}`} className="w-full min-w-[420px] h-auto" role="img" aria-label="Rating adjustment for each move type">
@@ -223,15 +221,15 @@ export default function RatingMethodology(props: { className?: string, username?
                             {(["opening", "middlegame", "endgame"] as const).map(phase => (
                                 <div key={phase} className="rounded-borderRoundness bg-backgroundBox p-2 flex flex-col gap-0.5">
                                     <span className="text-[10px] uppercase tracking-wide font-bold text-foregroundGrey">{phase === "middlegame" ? "Midgame" : phase}</span>
-                                    <span className="text-lg font-extrabold leading-none text-foreground">+{PHASE_PRIOR_MOVES[phase]}</span>
-                                    <span className="text-[10px] text-foregroundGrey">prior moves</span>
+                                    <span className="text-lg font-extrabold leading-none text-foreground">{PHASE_PRIOR_MOVES[phase]}</span>
+                                    <span className="text-[10px] text-foregroundGrey">damping moves</span>
                                 </div>
                             ))}
                         </div>
                         <p className="text-xs text-foregroundGrey leading-relaxed">
-                            Each phase gets its share of the game prior plus the extra prior above. The endgame gets the most because accuracy saturates in simplified
-                            positions, where almost any safe move keeps the win probability high. Raised move events inside a phase are damped by
-                            moves / (moves + {PHASE_EVENT_PRIOR}).
+                            Phase ratings use the same anchor and accuracy scale as the game rating. A phase has fewer moves, so its shift from the anchor is damped
+                            by moves / (moves + N). The endgame gets the most damping because accuracy saturates in simplified positions, where almost any safe move
+                            keeps the win probability high.
                         </p>
                     </div>
 
@@ -242,7 +240,7 @@ export default function RatingMethodology(props: { className?: string, username?
                             <li>Game accuracy is a weighted average of those moves, so a single blunder costs more than several small inaccuracies.</li>
                             <li>The report scans at the depth level you choose (8, 12 or 16), the main analysis uses its own depth setting, and phase boundaries are estimated from development and material, so the exact Elo is an estimate.</li>
                             <li>Deeper scans see more tactics, so the same game can get a different accuracy and rating at each depth. The comparison above measures that change on your own games.</li>
-                            <li>When both ratings are known, move quality is blended with a prior of {RATING_PRIOR_OPPONENT_WEIGHT * 100}% opponent rating and {RATING_PRIOR_PLAYER_WEIGHT * 100}% own rating. With only one rating known, that rating is the prior, and {PRIOR_RATING} Elo is the fallback. The prior counts as {RATING_PRIOR_MOVES} rated moves, so a 30-move game takes 40% of its weight from move quality. This follows how Chess.com adjusts game ratings toward the players&apos; ratings, and still separates how a 900-rated player and a 2200-rated player would beat the same 300-rated opponent.</li>
+                            <li>A game rating starts at the player&apos;s pre-game rating plus {GAME_RATING_OFFSET} Elo. Accuracy above the typical accuracy for that rating raises it and accuracy below lowers it (about {typicalAccuracyFor(1000).toFixed(1)}% at 1000 Elo, {typicalAccuracyFor(1800).toFixed(1)}% at 1800 Elo, {typicalAccuracyFor(2200).toFixed(1)}% at 2200 Elo). Short games move less, and one game can move at most {GAME_RATING_SHIFT_LIMIT} Elo. Without the player&apos;s rating, the opponent&apos;s rating is the anchor; with no ratings, the estimate falls back to the accuracy base curve and move adjustments.</li>
                             <li>Ratings are rounded to the nearest 25 and clamped to {MIN_ELO}-{MAX_ELO} Elo. A short game, or a phase with only a few rated moves, is the least reliable.</li>
                             <li>Each game has a confidence badge: low, medium or high. It uses the number of rated moves, the scan depth and how many of your moves were checked again with a larger search. Treat low-confidence games as rough estimates.</li>
                             <li>A Tricky move is a Good move or an Inaccuracy (0.02 to 0.10 expected points lost) that puts the opponent in a hard spot: a sacrifice or a tactical threat such as a fork, pin, skewer, discovered attack or mate threat. Retreats and simple recaptures do not count, and the engine&apos;s best move must not make the same kind of threat. Chess.com also checks whether players at your rating would play the move; this site uses one rule for all ratings.</li>

@@ -596,7 +596,7 @@ export default function PlayerReport() {
                     Every standard game in the selected range is scanned at depth {depth} and saved in this browser.
                     The Time class buttons limit the report and the calendar counts to bullet, blitz or rapid games; All keeps every time class.
                     The Game calendar button loads the player&apos;s months before a scan, so you can pick a day or a week first.
-                    A day or week picked there scans only its own games in the report list. A one-day report estimates the {SKILL_WINDOW_DAYS}-day skill window from that day and the win/loss results of earlier games, without scanning them. A week or a full range also scans the earlier games the skill index needs, just like the all-time graph.
+                    A day or week picked there scans only its own games in the report list. A one-day report estimates the {SKILL_WINDOW_DAYS}-day skill window from that day and the win/loss results of earlier games, without scanning them. A week or a full range also scans the earlier games in the {SKILL_WINDOW_DAYS} days before the newest game, so the skill index matches the all-time graph.
                     A repeat range or a calendar day from an earlier scan is not searched again.
                 </p>
             </form>
