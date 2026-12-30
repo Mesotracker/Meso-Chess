@@ -29,7 +29,9 @@ const HIGHLIGHT_COLORS = {
     critical: "var(--highlightCritical)",
     blunder: "var(--highlightBlunder)",
     mistake: "var(--highlightMistake)",
-    basic: "var(--highlightBasic)",
+    miss: "var(--highlightMiss)",
+    inaccuracy: "var(--highlightInaccuracy)",
+    excellent: "var(--highlightExcellent)",
     book: "var(--highlightBook)",
     good: "var(--highlightGood)",
     best: "var(--highlightBest)",
@@ -402,7 +404,7 @@ const Piece = memo(function Piece(props: { squareSize: number, pieceRef: RefObje
     )
 })
 
-export default function Board(props: { cleanArrows: () => void, sacrifice?: boolean, previousStaticEvals?: string[][], boardSize: number, fen: string, nextFen: string, move?: square[], nextMove?: square[], bestMove?: square[], bestMoveSan?: string, previousBestMove?: square[], moveRating?: moveRating, forward: boolean, white: boolean, animation: boolean, gameEnded: boolean, capture?: PieceSymbol, nextCapture?: PieceSymbol, castle?: 'k' | 'q', nextCastle?: 'k' | 'q', setAnimation: (animation: boolean) => void, result: result, arrows: arrow[], pushArrow: (arrow: arrow) => void, analyzeMove: (previousFen: string, movement: { from: string, to: string, promotion?: PieceSymbol }, previousSacrifice: boolean, previousStaticEvals: string[][], animation: boolean, previousBestMoveSan?: string) => void, analyzingMove: boolean, drag: drag, setDrag: (dragging: drag) => void, setPlaying: (playing: boolean) => void }) {
+export default function Board(props: { cleanArrows: () => void, previousStaticEvals?: string[][], boardSize: number, fen: string, nextFen: string, move?: square[], nextMove?: square[], bestMove?: square[], bestMoveSan?: string, previousBestMove?: square[], moveRating?: moveRating, forward: boolean, white: boolean, animation: boolean, gameEnded: boolean, capture?: PieceSymbol, nextCapture?: PieceSymbol, castle?: 'k' | 'q', nextCastle?: 'k' | 'q', setAnimation: (animation: boolean) => void, result: result, arrows: arrow[], pushArrow: (arrow: arrow) => void, analyzeMove: (previousFen: string, movement: { from: string, to: string, promotion?: PieceSymbol }, previousStaticEvals: string[][], animation: boolean, previousBestMoveSan?: string) => void, analyzingMove: boolean, drag: drag, setDrag: (dragging: drag) => void, setPlaying: (playing: boolean) => void }) {
     const [hoverDrag, setHoverDrag] = useState('')
     const [coronation, setCoronation] = useState<coronation>({ choosing: false, movement: [] })
 
@@ -424,7 +426,7 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
 
     const currentArrowRef = useRef<square[]>([])
 
-    const { drag, bestMoveSan, setDrag, pushArrow, cleanArrows, setPlaying, analyzingMove, arrows, previousStaticEvals, sacrifice, boardSize, bestMove, previousBestMove, moveRating, forward, white, animation, gameEnded, capture, nextCapture, castle, nextCastle, setAnimation, result, analyzeMove } = props
+    const { drag, bestMoveSan, setDrag, pushArrow, cleanArrows, setPlaying, analyzingMove, arrows, previousStaticEvals, boardSize, bestMove, previousBestMove, moveRating, forward, white, animation, gameEnded, capture, nextCapture, castle, nextCastle, setAnimation, result, analyzeMove } = props
     const fen = props.fen
     const nextFen = props.nextFen
     const move = props.move ?? []
@@ -556,7 +558,7 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
         if (chess.get(from as Square)?.type === PAWN && [0, 7].includes(formattedTo.row)) {
             setCoronation({ choosing: true, movement: [formattedFrom, formattedTo] })
         } else {
-            analyzeMove(fen, { from, to }, sacrifice ?? false, previousStaticEvals ?? [], animation, bestMoveSan)
+            analyzeMove(fen, { from, to }, previousStaticEvals ?? [], animation, bestMoveSan)
         }
     }
 
@@ -803,7 +805,7 @@ export default function Board(props: { cleanArrows: () => void, sacrifice?: bool
                         const from = deformatSquare(coronation.movement[0])
                         const to = deformatSquare(coronation.movement[1])
 
-                        analyzeMove(fen, { from, to, promotion: piece }, sacrifice ?? false, previousStaticEvals ?? [], false, bestMoveSan)
+                        analyzeMove(fen, { from, to, promotion: piece }, previousStaticEvals ?? [], false, bestMoveSan)
                         setCoronation({ choosing: false, movement: [] })
                     }
 

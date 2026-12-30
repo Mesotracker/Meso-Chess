@@ -77,6 +77,12 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
         setMoveNumber(target)
     }
 
+    function startReview() {
+        setTab("moves")
+        if (moveNumber > 0 && moveNumber < totalMoves) return
+        jumpToMove(1, true)
+    }
+
     function tryAgain(moment: KeyMoment) {
         const before = moves[moment.index - 1]
         const target = Math.max(0, moment.index - 1)
@@ -140,6 +146,16 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
         setTimeout(() => setCopyStatus("idle"), 2000)
     }
 
+    const startReviewButton = (
+        <button
+            type="button"
+            onClick={startReview}
+            className="w-[85%] h-14 rounded-borderExtraRoundness text-xl font-extrabold text-white bg-backgroundBoxBoxHighlighted hover:bg-backgroundBoxBoxHighlightedHover transition-all hover:shadow-shadowBoxBoxHighlighted"
+        >
+            {moveNumber > 0 && moveNumber < totalMoves ? "Continue review" : "Start review"}
+        </button>
+    )
+
     return (
         <div ref={componentRef} className="flex flex-col gap-3 items-center">
             <GameChart
@@ -157,13 +173,15 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
                 setAnimation={setAnimation}
                 setForward={setForward}
             />
-            <AccuracyChart
-                series={accuracyModel.series}
-                moveNumber={moveNumber}
-                totalMoves={totalMoves}
-                onJumpToMove={index => jumpToMove(index, false)}
-            />
             <PlayersAccuracy reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} players={players} events={accuracyModel.events} opponentRatings={opponentRatings} playerRatings={playerRatings} />
+            {/* The page scrolls as a whole on small screens, so the button cannot
+                stay at the bottom of the panel there. */}
+            <div className="w-full flex justify-center vertical:hidden">{startReviewButton}</div>
+            <hr className="border-neutral-600 w-[85%]" />
+            <RatingCount moves={moves} />
+            <hr className="border-neutral-600 w-[85%]" />
+            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} phaseEvents={accuracyModel.phaseEvents} events={accuracyModel.events} opponentRatings={opponentRatings} playerRatings={playerRatings} />
+            <hr className="border-neutral-600 w-[85%]" />
             {facts.length ? (
                 <div className="w-[85%] bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-1">
                     <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">Game review</span>
@@ -193,10 +211,12 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
                 onJump={moment => jumpToMove(moment.index, true)}
                 onTryAgain={tryAgain}
             />
-            <hr className="border-neutral-600 w-[85%]" />
-            <RatingCount moves={moves} />
-            <hr className="border-neutral-600 w-[85%]" />
-            <GameRating reducedSummary={reducedSummary} accuracy={accuracyModel.total} rated={accuracyModel.rated} accuracyPhases={accuracyModel.phases} phaseEvents={accuracyModel.phaseEvents} events={accuracyModel.events} opponentRatings={opponentRatings} playerRatings={playerRatings} />
+            <AccuracyChart
+                series={accuracyModel.series}
+                moveNumber={moveNumber}
+                totalMoves={totalMoves}
+                onJumpToMove={index => jumpToMove(index, false)}
+            />
             <div className="w-[85%] bg-backgroundBoxBox rounded-borderRoundness px-3 py-2 flex flex-col gap-2">
                 <span className="text-xs uppercase tracking-wide font-bold text-foregroundGrey">Review tools</span>
                 <div className="flex flex-row flex-wrap gap-2">
@@ -238,6 +258,9 @@ export default function Summary(props: { moves: move[], container: HTMLElement, 
                 ) : ""}
             </div>
             <RatingMethodology className="w-[85%]" />
+            <div className="sticky bottom-0 z-10 w-full hidden vertical:flex justify-center pb-2 pt-4 bg-gradient-to-t from-backgroundPanel from-70% to-transparent">
+                {startReviewButton}
+            </div>
         </div>
     )
 }

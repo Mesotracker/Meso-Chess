@@ -11,9 +11,8 @@ function isImportantMove(moveNumber: number, rating: moveRating | undefined, pre
     if (!rating) return
 
     if (moveNumber === lastBookMove) return importantCssVar('book')
-    if (rating === 'best' && prevRating === 'basic') return importantCssVar('best')
 
-    const importantRatings: moveRating[] = ['critical', 'blunder', 'mistake', 'great', 'tricky', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
+    const importantRatings: moveRating[] = ['critical', 'blunder', 'miss', 'mistake', 'inaccuracy', 'great', 'tricky', 'genius', 'tacticalBrilliant', 'terminalBrilliant', 'tactical']
     if (importantRatings.includes(rating)) return importantCssVar(rating)
 
     return
@@ -172,7 +171,7 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
                 aria-valuetext={activeText}
                 width={size.width}
                 height={size.height}
-                className="bg-evaluationBarBlack rounded-borderRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted cursor-pointer touch-manipulation"
+                className="bg-evaluationBarBlack rounded-borderExtraRoundness focus:outline-none focus-visible:ring-2 focus-visible:ring-backgroundBoxBoxHighlighted cursor-pointer touch-manipulation"
             >
                 {hasChartPath ? (
                     <path fill="#ffffff"
@@ -188,7 +187,7 @@ export default function GameChart(props: { moves: move[], container: HTMLElement
                     const point = chartPoints[i]
                     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return
 
-                    return <circle key={i} style={{fill: `var(--${entry.color ?? strokeColor})`}} cx={point.x} cy={point.y} r={5} />
+                    return <circle key={i} style={{fill: `var(--${entry.color ?? strokeColor})`}} cx={clamp(point.x, 5, size.width - 5)} cy={clamp(point.y, 5, size.height - 5)} r={5} />
                 }) }
             </svg>
             <div className="flex flex-row justify-between gap-2 text-[11px] text-foregroundGrey" style={{ width: size.width }}>

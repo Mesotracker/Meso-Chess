@@ -928,12 +928,40 @@ function Forced({ size }: { size: number }) {
     )
 }
 
-function Basic({ size }: { size: number }) {
+function Glyph({ size, fill, children }: { size: number, fill: string, children: React.ReactNode }) {
     return (
         <svg width={size} height={size} viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-            <ellipse style={{ fill: "#6e6e6e", fillOpacity: 1 }} cx={60} cy={59.773922} rx={60} ry={59.773922} />
-            <rect style={{ fill: "#ffffff", fillOpacity: 1 }} x={24} y={52} width={72} height={16} rx={8} ry={8} />
+            <circle style={{ fill }} cx={60} cy={60} r={60} />
+            <g transform="translate(0, 4)" fill="none" stroke="#000000" strokeOpacity={0.3} strokeWidth={13} strokeLinecap="round" strokeLinejoin="round">{children}</g>
+            <g fill="none" stroke="#ffffff" strokeWidth={13} strokeLinecap="round" strokeLinejoin="round">{children}</g>
         </svg>
+    )
+}
+
+const QUESTION_MARK = "M -14 -20 C -14 -38 16 -38 16 -19 C 16 -5 0 -5 0 9 M 0 30 V 30.1"
+
+function Inaccuracy({ size }: { size: number }) {
+    return (
+        <Glyph size={size} fill="#f7c631">
+            <path d={QUESTION_MARK} transform="translate(43, 60)" />
+            <path d="M 82 28 V 68 M 82 90 V 90.1" />
+        </Glyph>
+    )
+}
+
+function Mistake({ size }: { size: number }) {
+    return (
+        <Glyph size={size} fill="#ffa459">
+            <path d={QUESTION_MARK} transform="translate(59, 60)" />
+        </Glyph>
+    )
+}
+
+function Good({ size }: { size: number }) {
+    return (
+        <Glyph size={size} fill="#77915f">
+            <path d="M 34 62 L 53 81 L 87 40" />
+        </Glyph>
     )
 }
 
@@ -976,13 +1004,17 @@ function RatingSVG({ rating, size, dataset, draggable, className, style, title }
                         return <Critical {...ratingProps} />
                     case 'blunder':
                         return <Blunder {...ratingProps} />
-                    case 'mistake':
+                    case 'miss':
                         return <Miss {...ratingProps} />
-                    case 'basic':
-                        return <Basic {...ratingProps} />
+                    case 'mistake':
+                        return <Mistake {...ratingProps} />
+                    case 'inaccuracy':
+                        return <Inaccuracy {...ratingProps} />
                     case 'book':
                         return <Book {...ratingProps} />
                     case 'good':
+                        return <Good {...ratingProps} />
+                    case 'excellent':
                         return <Excellent {...ratingProps} />
                     case 'best':
                         return <Best {...ratingProps} />

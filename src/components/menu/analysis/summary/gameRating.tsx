@@ -1,6 +1,6 @@
 import { memo } from "react"
 import { moveRating } from "@/engine/stockfish"
-import { accuracyPhases, accuracyToElo, accuracyToPhaseElo, avg, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, GAME_RATING_OFFSET, GAME_RATING_SHIFT_LIMIT, getRatingPhase, MIN_RATED_MOVES, ratingEventCounts, accuracyPhaseId, phaseEventCounts, typicalAccuracyFor } from "@/engine/accuracy"
+import { accuracyPhases, accuracyToElo, accuracyToPhaseElo, groupAccuracy, BASE_ACCURACY_ANCHOR, BASE_ELO_ANCHOR, GAME_RATING_OFFSET, GAME_RATING_SHIFT_LIMIT, getRatingPhase, MIN_RATED_MOVES, ratingEventCounts, accuracyPhaseId, phaseEventCounts, typicalAccuracyFor } from "@/engine/accuracy"
 import RatingBox from "./ratingBox"
 import RatingSVG from "@/components/svg/rating"
 
@@ -52,7 +52,7 @@ function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: 
             return <span className="text-xs font-bold text-foregroundGrey" title={`Needs at least ${MIN_RATED_MOVES} rated moves (has ${count}).`}>-</span>
         }
 
-        const accuracyValue = avg(values)
+        const accuracyValue = groupAccuracy(values)
         const elo = accuracyToPhaseElo(accuracyValue, count, rated[color], phaseEvents[phaseId][color], phaseId, opponentRatings[color], playerRatings[color])
         const label = PHASES.find(entry => entry.id === phaseId)?.label ?? phaseId
         const caption = `${label} accuracy: ${phase.accuracy}% over ${count} rated moves${elo !== null ? ` · ${elo} Elo` : ""}`

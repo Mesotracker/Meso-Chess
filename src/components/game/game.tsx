@@ -339,7 +339,12 @@ export default function Game() {
 
             const element = e.target
             if (element instanceof Element) {
-                const interactive = element.closest('input, textarea, select, button, a, [contenteditable="true"], [role="slider"], [role="tab"], [role="button"]')
+                // Arrow keys do nothing on a button or a tab, so they still step
+                // through the game after a click on one.
+                const isArrow = e.key.startsWith('Arrow')
+                const interactive = element.closest(isArrow
+                    ? 'input, textarea, select, [contenteditable="true"], [role="slider"]'
+                    : 'input, textarea, select, button, a, [contenteditable="true"], [role="slider"], [role="tab"], [role="button"]')
                 if (interactive) return
             }
 
@@ -737,7 +742,7 @@ export default function Game() {
         return newArrows
     }
 
-    async function analyzeMove(previousFen: string, movement: { from: string, to: string, promotion?: PieceSymbol }, previousSacrifice: boolean, previousStaticEvals: string[][], animation: boolean, previousBestMoveSan?: string) {
+    async function analyzeMove(previousFen: string, movement: { from: string, to: string, promotion?: PieceSymbol }, previousStaticEvals: string[][], animation: boolean, previousBestMoveSan?: string) {
         const session = sandboxSessionRef.current
         const chess = new Chess(previousFen)
         const unanalyzedMoveObj = chess.move(movement)
@@ -775,7 +780,7 @@ export default function Game() {
             const chess = new Chess(previousFen)
             const move = chess.move(movement)
 
-            const analyzedMovement = await parseMove(stockfish, depth, move, chess, previousStaticEvals, previousBestMoveSan, previousSacrifice, openings, handleAbort, signal)
+            const analyzedMovement = await parseMove(stockfish, depth, move, chess, previousStaticEvals, previousBestMoveSan, openings, handleAbort, signal)
             resolve(analyzedMovement)
         })
 
@@ -845,7 +850,7 @@ export default function Game() {
             const best = chess.move(suggestion.bestMoveSan)
             if (!best) return
 
-            await analyzeMove(fen, { from: best.from, to: best.to, promotion: best.promotion }, current.sacrifice ?? false, current.previousStaticEvals ?? [], true, current.bestMoveSan)
+            await analyzeMove(fen, { from: best.from, to: best.to, promotion: best.promotion }, current.previousStaticEvals ?? [], true, current.bestMoveSan)
         } catch {
             // A cancelled search leaves the sandbox where it is.
         } finally {
@@ -904,7 +909,6 @@ export default function Game() {
                     setPlaying={setPlaying}
                     cleanArrows={cleanCurrentArrows}
                     arrows={getArrows(arrows, moveNumber, customLine)}
-                    sacrifice={move?.sacrifice}
                     forward={forward}
                     moveRating={move?.moveRating}
                     bestMove={move?.bestMove}

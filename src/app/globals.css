@@ -20,6 +20,8 @@
   --placeholder: #9e9d9c;
 
   --backgroundBox: #00000033;
+  /* The panel color as a solid value: --backgroundBox over --background. */
+  --backgroundPanel: #262522;
   --backgroundBoxDarker: #121212;
   --backgroundBoxHover: #00000024;
   --backgroundBoxBox: #ffffff1a;
@@ -50,11 +52,10 @@
   --highlightTricky: #9d6fe0;
   --highlightBest: #81b64c;
   --highlightExcellent: #81b64c;
-  --highlightGood: #81b64c;
-  --highlightBasic: #6e6e6e;
+  --highlightGood: #77915f;
   --highlightBook: #d5a47d;
   --highlightInaccuracy: #f7c631;
-  --highlightMistake: #ee6b55;
+  --highlightMistake: #ffa459;
   --highlightMiss: #ee6b55;
   --highlightBlunder: #fa412d;
   --highlightCritical: #d21fd2;

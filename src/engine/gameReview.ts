@@ -1,6 +1,6 @@
 import { Chess } from "chess.js"
 import { cacheDelete, cacheGet, cacheSet } from "./cache"
-import { avg, evalToWhiteWinProbability, getAccuracyModel, MIN_RATED_MOVES } from "./accuracy"
+import { groupAccuracy, evalToWhiteWinProbability, getAccuracyModel, MIN_RATED_MOVES } from "./accuracy"
 import { getRatingLabel } from "./ratings"
 import type { move, result } from "./stockfish"
 import type { moveRating } from "./ratings"
@@ -59,7 +59,7 @@ export interface ReviewFactsInput {
     openingName?: string | null,
 }
 
-export const GAME_REVIEW_VERSION = 9
+export const GAME_REVIEW_VERSION = 10
 export const RECENT_REVIEWS_EVENT = "meso:recent-reviews"
 export const REVIEW_DEPTHS = [
     { label: "Quick", depth: 12 },
@@ -73,6 +73,7 @@ const MAX_RECENT_REVIEWS = 10
 export const KEY_MOMENT_RATINGS: moveRating[] = [
     "critical",
     "blunder",
+    "miss",
     "mistake",
     "great",
     "tricky",
@@ -81,7 +82,7 @@ export const KEY_MOMENT_RATINGS: moveRating[] = [
     "terminalBrilliant",
 ]
 
-export const ERROR_RATINGS: moveRating[] = ["critical", "blunder", "mistake"]
+export const ERROR_RATINGS: moveRating[] = ["critical", "blunder", "miss", "mistake"]
 
 export function isErrorRating(rating: moveRating | undefined | null) {
     return Boolean(rating && ERROR_RATINGS.includes(rating))
@@ -143,7 +144,9 @@ export function findTurningPoint(moves: move[]): TurningPoint | null {
         const afterChance = evalToWhiteWinProbability(after)
         if (beforeChance === null || afterChance === null) continue
 
-        const swing = Math.abs(afterChance - beforeChance)
+        // Points lost leaves out search noise, so a best move is never shown
+        // as the turning point.
+        const swing = after.pointsLost ?? Math.abs(afterChance - beforeChance)
         if (!best || swing > best.swing) {
             best = {
                 index,
@@ -247,7 +250,7 @@ export function buildReviewFacts({ moves, players, result, openingName }: Review
             if (values.length < MIN_RATED_MOVES) continue
             phaseRatings.push({
                 text: `${color === "w" ? whiteName : blackName} ${phase.label}`,
-                accuracy: avg(values),
+                accuracy: groupAccuracy(values),
             })
         }
     }
@@ -261,7 +264,7 @@ export function buildReviewFacts({ moves, players, result, openingName }: Review
     }
 
     const keyMoments = getKeyMoments(moves)
-    const errorPriority: Partial<Record<moveRating, number>> = { critical: 3, blunder: 2, mistake: 1 }
+    const errorPriority: Partial<Record<moveRating, number>> = { critical: 3, blunder: 2, miss: 1, mistake: 1 }
     const positivePriority: Partial<Record<moveRating, number>> = { terminalBrilliant: 4, tacticalBrilliant: 3, genius: 2, great: 1 }
 
     let keyError: KeyMoment | null = null
@@ -396,7 +399,7 @@ function formatMoveAnnotations(current: move, bestBefore?: string) {
     const text = [label, comment].filter(Boolean).join(": ")
     if (text) annotations.push(text)
 
-    if (bestBefore && bestBefore !== current.san && current.moveRating && ["critical", "blunder", "mistake", "basic", "good", "tricky"].includes(current.moveRating)) {
+    if (bestBefore && bestBefore !== current.san && current.moveRating && ["critical", "blunder", "miss", "mistake", "inaccuracy", "good", "excellent", "tricky"].includes(current.moveRating)) {
         annotations.push(`Best was ${bestBefore}`)
     }
 

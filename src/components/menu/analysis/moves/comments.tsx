@@ -14,16 +14,18 @@ const RATING_FORMATS_GUIDE = {
 
 const RATING_FORMATS: Record<moveRating, string> = {
     critical: RATING_FORMATS_GUIDE._isA_Move,
-    blunder: RATING_FORMATS_GUIDE._isA_Move,
-    mistake: RATING_FORMATS_GUIDE._isA_Move,
-    basic: RATING_FORMATS_GUIDE._isA_Move,
+    blunder: RATING_FORMATS_GUIDE._isA_,
+    mistake: RATING_FORMATS_GUIDE._isA_,
+    miss: RATING_FORMATS_GUIDE._isA_,
+    inaccuracy: RATING_FORMATS_GUIDE._isAn_,
+    excellent: RATING_FORMATS_GUIDE._isAn_Move,
     book: RATING_FORMATS_GUIDE._isA_Move,
     good: RATING_FORMATS_GUIDE._isA_Move,
     best: RATING_FORMATS_GUIDE._isA_Move,
     tactical: RATING_FORMATS_GUIDE._isA_Move,
     great: RATING_FORMATS_GUIDE._isA_Move,
     tricky: RATING_FORMATS_GUIDE._isA_Move,
-    genius: RATING_FORMATS_GUIDE._isA_Move,
+    genius: 'is brilliant',
     tacticalBrilliant: RATING_FORMATS_GUIDE._isA_Move,
     terminalBrilliant: RATING_FORMATS_GUIDE._isA_Move,
     forced: RATING_FORMATS_GUIDE._is_,
@@ -114,7 +116,7 @@ export default function Comments(props: {
     const errorCost = isErrorRating(rating) ? describeErrorCost(previousPosition, currentPosition) : null
 
     return (
-        <div style={{backgroundColor: "#ffffff"}} className="min-h-44 h-auto w-[85%] p-4 rounded-borderExtraRoundness text-foregroundBlack text-base vertical:text-lg font-bold flex flex-col gap-1.5">
+        <div style={{backgroundColor: "#ffffff"}} className="min-h-32 h-auto w-[85%] p-4 rounded-borderExtraRoundness text-foregroundBlack text-base vertical:text-lg font-bold flex flex-col gap-1.5">
             <div className="flex flex-row flex-wrap justify-between items-start gap-2">
                 <div className="flex flex-row items-center gap-2 min-w-0">
                     <RatingSVG draggable rating={rating} size={32} />
