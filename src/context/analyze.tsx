@@ -1,6 +1,7 @@
 "use client"
 
 import { AllGameArrows } from "@/components/game/game";
+import { takeQueuedGameReview } from "@/engine/gameReview";
 import { move, moveRating, result, square } from "@/engine/stockfish"
 import { createContext, useState, Dispatch, SetStateAction, useRef, useEffect } from 'react'
 
@@ -184,6 +185,13 @@ export default function AnalyzeContextProvider(props: { children: React.ReactNod
         window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`)
 
         setData({ format: "fen", string: fen, sandbox: true })
+    }, [])
+
+    // A bot game can hand a PGN to review. Load it once when the analyzer opens.
+    useEffect(() => {
+        const pgn = takeQueuedGameReview()
+        if (!pgn) return
+        setData({ format: "pgn", string: pgn })
     }, [])
 
     // Moving through the game from game controls opens the Moves tab.

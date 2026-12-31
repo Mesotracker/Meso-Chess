@@ -69,6 +69,28 @@ export const REVIEW_DEPTHS = [
 
 const RECENT_KEY = "game-reviews:recent"
 const MAX_RECENT_REVIEWS = 10
+const PENDING_REVIEW_KEY = "meso:pending-review"
+
+// Bot games send their PGN to the analyzer across a page change.
+export function queueGameReview(pgn: string) {
+    if (typeof window === "undefined") return
+    try {
+        sessionStorage.setItem(PENDING_REVIEW_KEY, pgn)
+    } catch {
+        // The analyzer stays on its empty state if storage is blocked.
+    }
+}
+
+export function takeQueuedGameReview(): string | null {
+    if (typeof window === "undefined") return null
+    try {
+        const pgn = sessionStorage.getItem(PENDING_REVIEW_KEY)
+        if (pgn) sessionStorage.removeItem(PENDING_REVIEW_KEY)
+        return pgn
+    } catch {
+        return null
+    }
+}
 
 export const KEY_MOMENT_RATINGS: moveRating[] = [
     "critical",
