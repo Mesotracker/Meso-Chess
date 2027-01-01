@@ -1,10 +1,10 @@
 import {
-    analyzeReportGameCached,
+    analyzeReportGame,
     createReportEngine,
+    fetchRecentRatedReportGames,
     fetchReportGames,
     fetchReportOpenings,
     fetchReportPriorRatedGames,
-    getCachedReportGames,
     reportTerminationForPlayer,
     REPORT_RANGES,
     ReportError,
@@ -20,6 +20,7 @@ import {
     reportBookNodeBudgetForDepth,
     reportNodeBudgetForDepth,
     reportVerifyNodeBudgetForDepth,
+    SearchCacheMissError,
 } from "@/engine/stockfish"
 import type { ReviewWorkerPool } from "@/engine/stockfish"
 
@@ -58,6 +59,9 @@ export interface ReportScanOptions {
     // Limit the scan to one time class, such as "blitz". "all" or a missing
     // value keeps every time class.
     timeClass?: string,
+    // Analyze only the newest rated standard games, up to this many. Used by
+    // the friends leaderboard for a short, consistent sample.
+    recentGames?: number,
 }
 
 export interface ReportScanCallbacks {
@@ -211,7 +215,6 @@ export async function scanReportGames(
                 throw new ReportError("Report cancelled.")
             }
 
-            openings = await fetchReportOpenings(signal)
             // Engine start is not part of the game analysis pace.
             resetEtaClock()
             callbacks.onStage?.("analyzing")
@@ -240,10 +243,13 @@ export async function scanReportGames(
         callbacks.onStage?.("fetching")
         callbacks.onMessage?.("Fetching game archives…")
 
-        const fetched = await fetchReportGames(player, range, signal, callbacks.onMessage, rangeWindow ?? undefined)
         const wantedTimeClass = options.timeClass && options.timeClass !== "all" ? options.timeClass : null
         const matchesTimeClass = (game: ChessComGame) => !wantedTimeClass || game.time_class === wantedTimeClass
-        const fetchedGames = fetched.games.filter(matchesTimeClass)
+        const recentLimit = options.recentGames && options.recentGames > 0 ? Math.floor(options.recentGames) : null
+        const fetched: { games: ChessComGame[], archives: ReportArchive[] } = recentLimit
+            ? { games: await fetchRecentRatedReportGames(player, recentLimit, wantedTimeClass, signal), archives: [] }
+            : await fetchReportGames(player, range, signal, callbacks.onMessage, rangeWindow ?? undefined)
+        const fetchedGames = recentLimit ? fetched.games : fetched.games.filter(matchesTimeClass)
 
         if (!fetchedGames.length) {
             return { games: [], skillGames: [], skipped: 0, skippedDetails: [], archives: fetched.archives, priorRatedGames: null }
@@ -255,7 +261,7 @@ export async function scanReportGames(
         // same index for that day without scanning extra days of older games.
         // A calendar slice keeps only its own games in the report list; the
         // lookback games feed the skill index.
-        const withSkillWindow = options.includeSkillWindow !== false
+        const withSkillWindow = options.includeSkillWindow !== false && !recentLimit
         const allTime = range === "all" && !rangeWindow
         // A one-day report estimates the skill window from its own games and
         // the win/loss results of earlier games, so it skips analyzing them.
@@ -266,7 +272,7 @@ export async function scanReportGames(
         ))
         // The account game count is independent of the game fetch, so get it
         // while the lookback months load.
-        const priorRatedPromise = fetchReportPriorRatedGames(player, signal).catch(() => null)
+        const priorRatedPromise = recentLimit ? Promise.resolve(null) : fetchReportPriorRatedGames(player, signal).catch(() => null)
         const newestEnd = fetchedGames[0].end_time * 1000
         const rangeDays = rangeWindow
             ? Math.max(1, Math.ceil((rangeWindow.end - rangeWindow.start) / DAY_MS))
@@ -356,25 +362,50 @@ export async function scanReportGames(
         resetEtaClock()
         startEtaClock()
 
-        const savedGames = await getCachedReportGames(targets.map(game => game.url), depth, player)
+        const book = await fetchReportOpenings(signal)
+        if (signal.aborted) throw new ReportError("Report cancelled.")
+        openings = book
 
         for (let i = 0; i < targets.length; i++) {
             if (signal.aborted) throw new ReportError("Report cancelled.")
 
             const game = targets[i]
-            const cached = savedGames.get(game.url)
+            const opponent = game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username
 
-            if (cached) {
-                // Older saved games predate the end reason. Add it from the
-                // archive record so no game needs a new engine scan.
-                analyzedByUrl.set(game.url, { ...cached, termination: reportTerminationForPlayer(game, player) })
+            // Rebuild the game from saved engine searches without starting the
+            // engine. Move labels, ratings and skill stats use the current
+            // code, so rule updates show up without a full scan.
+            try {
+                const fromSaved = await analyzeReportGame(
+                    [],
+                    game,
+                    player,
+                    depth,
+                    book,
+                    signal,
+                    undefined,
+                    { ...scanOptions, cacheOnly: true }
+                )
+
+                analyzedByUrl.set(game.url, { ...fromSaved, termination: reportTerminationForPlayer(game, player) })
                 cachedHits++
                 callbacks.onCachedCount?.(cachedHits)
                 reportProgress(((i + 1) / total) * 100, true)
                 continue
+            } catch (cacheError) {
+                if (signal.aborted) throw cacheError
+                if (!(cacheError instanceof SearchCacheMissError)) {
+                    if (reportUrls.has(game.url)) {
+                        skippedList.push({
+                            url: game.url,
+                            opponent,
+                            reason: skipReason(cacheError),
+                        })
+                    }
+                    continue
+                }
             }
 
-            const opponent = game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username
             callbacks.onCurrentGame?.({
                 index: i + 1,
                 total,
@@ -388,16 +419,16 @@ export async function scanReportGames(
                 await ensureEngine()
 
                 const activeWorker = worker as Worker | null
-                const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
+                const activeBook = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
                 const activePool = pool as ReviewWorkerPool | null
-                if (!activeWorker || !book || !activePool) throw new EngineStartError("The analysis engine did not start. Reload the page and try again.")
+                if (!activeWorker || !activeBook || !activePool) throw new EngineStartError("The analysis engine did not start. Reload the page and try again.")
 
-                const result = await analyzeReportGameCached(
+                const analyzed = await analyzeReportGame(
                     activePool.workers,
                     game,
                     player,
                     depth,
-                    book,
+                    activeBook,
                     signal,
                     gameProgress => {
                         reportProgress(((i + Math.min(gameProgress, 100) / 100) / total) * 100)
@@ -405,11 +436,7 @@ export async function scanReportGames(
                     scanOptions
                 )
 
-                analyzedByUrl.set(game.url, { ...result.game, termination: reportTerminationForPlayer(game, player) })
-                if (result.cached) {
-                    cachedHits++
-                    callbacks.onCachedCount?.(cachedHits)
-                }
+                analyzedByUrl.set(game.url, { ...analyzed, termination: reportTerminationForPlayer(game, player) })
             } catch (gameError) {
                 if (signal.aborted) throw gameError
                 // An engine that cannot start stops the whole scan. Skipping

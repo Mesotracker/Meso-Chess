@@ -1571,6 +1571,15 @@ export interface ParsePGNOptions {
     // Lite scans only: rate and re-check the moves of one side. The other
     // side still gets evaluations, but no label.
     onlyColor?: Color,
+    // Rebuild the game from saved position searches without starting the
+    // engine. Throws SearchCacheMissError when a search is not saved.
+    cacheOnly?: boolean,
+}
+
+export class SearchCacheMissError extends Error {
+    constructor() {
+        super("search not saved")
+    }
 }
 
 export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth: number, openings: openings, setProgress: (progress: number) => void, signal: AbortSignal, onMove?: (entry: move, index: number, total: number) => void, options?: ParsePGNOptions): Promise<{ metadata: { time: number, players: players, result: result }, moves: move[] }> {
@@ -1731,6 +1740,8 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
 
             promises.push(promise)
         }
+
+        if (options?.cacheOnly && queue.length) throw new SearchCacheMissError()
 
         const controller = new AbortController()
         let failure: Error | null = null
@@ -1988,6 +1999,8 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                 }
 
                 if (pendingPositions.length) {
+                    if (options?.cacheOnly) throw new SearchCacheMissError()
+
                     let verifyFailure: Error | null = null
                     let nextPosition = 0
                     const verifyController = new AbortController()
@@ -2091,6 +2104,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             }
         }
 
+        if (options?.cacheOnly && !lite) throw new SearchCacheMissError()
         if (!lite && !options?.reuseEngine) await markOnlyMoves()
 
         if (persistEntries.size) void cacheSetMany(Array.from(persistEntries.values())).catch(() => { })

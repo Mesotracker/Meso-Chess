@@ -135,15 +135,31 @@ const ACCURACY_SPREAD: [number, number][] = [
 
 export type accuracyPhaseId = "opening" | "middlegame" | "endgame"
 
-// A phase has fewer moves than the full game, so it is noisier. Its shift is
-// damped by moves / (moves + PHASE_PRIOR_MOVES[phase]). The endgame gets the
-// most damping because accuracy saturates in simplified positions, where
-// almost any safe move keeps a winning evaluation.
+// A phase has fewer moves than the full game, so it is noisier. Its shift from
+// the game rating is damped by moves / (moves + PHASE_PRIOR_MOVES[phase]).
+// The endgame gets the most damping because accuracy saturates in simplified
+// positions, where almost any safe move keeps a winning evaluation.
 export const PHASE_PRIOR_MOVES: Record<accuracyPhaseId, number> = {
     opening: 2,
     middlegame: 4,
     endgame: 7,
 }
+
+// Typical gap between a phase accuracy and the whole-game accuracy at the same
+// rating, as a share of the room between the typical accuracy and 100%.
+// Opening positions are forgiving and endgames simplify, so those phases read
+// higher than the whole game; the middlegame reads a little lower. The gap
+// shrinks for stronger players, whose whole-game accuracy is already near 100%.
+// Fitted on about 100 sides of public Chess.com standard games between 1300
+// and 3500 Elo at the quick report depth.
+export const PHASE_ACCURACY_GAP_SHARE: Record<accuracyPhaseId, number> = {
+    opening: 0.36,
+    middlegame: -0.12,
+    endgame: 0.20,
+}
+
+// Largest Elo a phase can move away from the game rating.
+export const PHASE_RATING_SHIFT_LIMIT = 400
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), max)
@@ -491,6 +507,12 @@ export function typicalAccuracyFor(rating: number) {
     return interpolateTable(TYPICAL_ACCURACY, rating)
 }
 
+// Expected difference between a phase accuracy and the whole-game accuracy for
+// a player at this rating.
+export function phaseAccuracyGap(phase: accuracyPhaseId, rating: number) {
+    return PHASE_ACCURACY_GAP_SHARE[phase] * Math.max(0, 100 - typicalAccuracyFor(rating))
+}
+
 // Elo per accuracy point above or below typical accuracy for a game with this
 // many rated moves.
 export function accuracySlopeFor(rating: number, ratedMoves: number) {
@@ -525,12 +547,28 @@ export function accuracyToElo(accuracy: number, ratedMoves = 0, events: ratingEv
     return roundRating(rating)
 }
 
-export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}, phase: accuracyPhaseId = "middlegame", opponentRating?: number | null, playerRating?: number | null) {
+// A phase rating starts at the game rating for that game (from the players'
+// pre-game ratings or the accuracy base curve) and moves by how far the phase
+// accuracy is from the game accuracy, after the typical phase gap is removed.
+// A phase with fewer moves moves less, and the shift is capped at
+// PHASE_RATING_SHIFT_LIMIT. This keeps a phase with easy endgame moves from
+// reading far above the rating the player actually showed in the game.
+export function accuracyToPhaseElo(accuracy: number, ratedMoves: number, totalRatedMoves: number, events: ratingEventCounts = {}, phase: accuracyPhaseId = "middlegame", opponentRating?: number | null, playerRating?: number | null, gameAccuracy?: number | null) {
     if (!isFinite(accuracy) || ratedMoves < MIN_RATED_MOVES || totalRatedMoves < ratedMoves) return null
 
     const anchor = ratingAnchorFor(opponentRating, playerRating)
+    const reference = anchor ?? PRIOR_RATING
+    const damping = ratedMoves / (ratedMoves + PHASE_PRIOR_MOVES[phase])
+    const slope = accuracySlopeFor(reference, ratedMoves)
+
+    if (typeof gameAccuracy === "number" && isFinite(gameAccuracy)) {
+        const gameElo = accuracyToElo(gameAccuracy, totalRatedMoves, events, opponentRating, playerRating)
+        const gap = phaseAccuracyGap(phase, reference)
+        const shift = slope * (accuracy - gameAccuracy - gap) * damping
+        return roundRating(gameElo + PHASE_RATING_SHIFT_LIMIT * Math.tanh(shift / PHASE_RATING_SHIFT_LIMIT))
+    }
+
     if (anchor !== null) {
-        const damping = ratedMoves / (ratedMoves + PHASE_PRIOR_MOVES[phase])
         return roundRating(anchoredRating(accuracy, ratedMoves, anchor, damping))
     }
 

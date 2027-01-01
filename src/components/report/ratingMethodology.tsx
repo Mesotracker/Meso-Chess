@@ -11,6 +11,7 @@ import {
     MAX_RATING_PENALTY,
     MIN_ELO,
     PHASE_PRIOR_MOVES,
+    PHASE_RATING_SHIFT_LIMIT,
     PRIOR_RATING,
     RATING_EVENT_DELTAS,
     typicalAccuracyFor,
@@ -226,9 +227,11 @@ export default function RatingMethodology(props: { className?: string, username?
                             ))}
                         </div>
                         <p className="text-xs text-foregroundGrey leading-relaxed">
-                            Phase ratings use the same anchor and accuracy scale as the game rating. A phase has fewer moves, so its shift from the anchor is damped
-                            by moves / (moves + N). The endgame gets the most damping because accuracy saturates in simplified positions, where almost any safe move
-                            keeps the win probability high.
+                            Phase ratings start at the game rating for that game and move by how far the phase accuracy is from the game accuracy. A typical
+                            phase gap is removed first: at the same rating, opening and endgame accuracy usually read higher than whole-game accuracy, and middlegame
+                            accuracy a little lower. The gap is a share of the room below 100% accuracy and shrinks for stronger players. A phase with fewer moves
+                            moves less, damped by moves / (moves + N), and the shift is capped at {PHASE_RATING_SHIFT_LIMIT} Elo from the game rating. A phase with strong
+                            play reads above the game rating, and a phase that gave points away reads below it.
                         </p>
                     </div>
 

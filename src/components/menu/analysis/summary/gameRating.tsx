@@ -53,7 +53,7 @@ function GameRating(props: { reducedSummary: boolean, accuracy: { w: number, b: 
         }
 
         const accuracyValue = groupAccuracy(values)
-        const elo = accuracyToPhaseElo(accuracyValue, count, rated[color], phaseEvents[phaseId][color], phaseId, opponentRatings[color], playerRatings[color])
+        const elo = accuracyToPhaseElo(accuracyValue, count, rated[color], phaseEvents[phaseId][color], phaseId, opponentRatings[color], playerRatings[color], accuracy[color])
         const label = PHASES.find(entry => entry.id === phaseId)?.label ?? phaseId
         const caption = `${label} accuracy: ${phase.accuracy}% over ${count} rated moves${elo !== null ? ` · ${elo} Elo` : ""}`
 

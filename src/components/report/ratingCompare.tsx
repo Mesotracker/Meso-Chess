@@ -7,6 +7,7 @@ import type { PlayerRatingHistory, RatingPoint, RatingRange, RatingTimeClass } f
 import { formatReportDate } from "./format"
 import { getEloScale } from "./fideEloChart"
 import { buildSmoothSkillPath } from "./skillCurve"
+import FriendsLeaderboard from "./friendsLeaderboard"
 
 export const RATING_COMPARE_COLORS = [
     "#57c7e3",
@@ -458,7 +459,7 @@ export default function RatingCompare() {
         <div className="w-full max-w-[1050px] mx-auto flex flex-col gap-4 py-2">
             <div className="flex flex-col gap-1">
                 <h1 className="text-3xl font-extrabold text-foreground">Elo compare</h1>
-                <p className="text-foregroundGrey">Compare real Chess.com ratings over time for 2 to 4 players in any time category. No game scan is needed.</p>
+                <p className="text-foregroundGrey">Compare real Chess.com ratings over time for 2 to 4 players, or rank friends by estimated playing Elo from a brief game scan.</p>
             </div>
 
             <section id="rating-compare" className="flex flex-col gap-3 scroll-mt-4">
@@ -593,6 +594,8 @@ export default function RatingCompare() {
                     </p>
                 ) : ""}
             </section>
+
+            <FriendsLeaderboard />
         </div>
     )
 }

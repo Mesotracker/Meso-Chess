@@ -5,7 +5,7 @@ import ConfigContextProvider from "@/context/config"
 
 export const metadata: Metadata = {
     title: "Elo Compare - MESO Chess",
-    description: "Compare real Chess.com ratings over time for 2 to 4 players in any time category.",
+    description: "Compare real Chess.com ratings over time for 2 to 4 players, or rank friends by estimated playing Elo from a brief game scan.",
 }
 
 export default function ComparePage() {

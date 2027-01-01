@@ -330,7 +330,7 @@ export default function ReportResults(props: {
             <div id="phases" className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 scroll-mt-4">
                 <div className="flex flex-row flex-wrap justify-between items-baseline gap-1">
                     <h2 className="font-extrabold text-lg text-foreground">Phase ratings</h2>
-                    <span className="text-xs text-foregroundGrey">Estimated from the moves in each phase</span>
+                    <span className="text-xs text-foregroundGrey">Estimated from each phase against the game rating</span>
                 </div>
 
                 <div className="grid grid-cols-1 vertical:grid-cols-3 gap-3">

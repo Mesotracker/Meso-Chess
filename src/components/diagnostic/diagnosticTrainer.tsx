@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
 import Image from "next/image"
 import { Chess } from "chess.js"
 import type { Color, Square } from "chess.js"
@@ -30,6 +31,7 @@ import type {
     EngineScore,
 } from "@/engine/diagnosticBot"
 import { MIN_RATED_MOVES, typicalAccuracyFor } from "@/engine/accuracy"
+import { queueGameReview } from "@/engine/gameReview"
 import { RATING_META, getRatingLabel } from "@/engine/ratings"
 import { invertColor } from "@/engine/stockfish"
 
@@ -71,6 +73,7 @@ function MoveToken(props: { entry: DiagnosticMoveEntry }) {
 }
 
 export default function DiagnosticTrainer() {
+    const router = useRouter()
     const [phase, setPhase] = useState<GamePhase>("idle")
     const [playerColor, setPlayerColor] = useState<Color>("w")
     const [fen, setFen] = useState(() => new Chess().fen())
@@ -455,6 +458,36 @@ export default function DiagnosticTrainer() {
         finishGame(sessionRef.current, { result: "loss", reason: "you resigned" })
     }
 
+    function exportToReview() {
+        if (!entriesRef.current.some(entry => entry.mover)) return
+
+        const chess = chessRef.current
+        const isWhitePlayer = playerColorRef.current === "w"
+        const resultHeader = !outcome
+            ? "*"
+            : outcome.result === "win"
+                ? (isWhitePlayer ? "1-0" : "0-1")
+                : outcome.result === "loss"
+                    ? (isWhitePlayer ? "0-1" : "1-0")
+                    : "1/2-1/2"
+        const now = new Date()
+        const date = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, "0")}.${String(now.getDate()).padStart(2, "0")}`
+
+        chess.header("Event", "Meso Chess adaptive bot game")
+        chess.header("Site", "Meso Chess")
+        chess.header("Date", date)
+        chess.header("White", isWhitePlayer ? "You" : "Adaptive bot")
+        chess.header("Black", isWhitePlayer ? "Adaptive bot" : "You")
+        chess.header("Result", resultHeader)
+        // The bot matched your estimated level, so its Elo is the best rating
+        // anchor for the game review.
+        if (isWhitePlayer) chess.header("BlackElo", String(botRatingRef.current))
+        else chess.header("WhiteElo", String(botRatingRef.current))
+
+        queueGameReview(chess.pgn())
+        router.push("/")
+    }
+
     const botProfile = diagnosticProfileForRating(liveStats.playerRating)
     const liveTypical = typicalAccuracyFor(liveStats.playerRating)
     const accuracyDetail = liveStats.accuracy !== null && liveStats.ratedMoves >= MIN_RATED_MOVES
@@ -526,7 +559,7 @@ export default function DiagnosticTrainer() {
                 <div className="flex flex-col gap-1 min-w-0">
                     <h2 className="text-xl font-extrabold text-foreground">Adaptive bot</h2>
                     <p className="text-foregroundGrey max-w-[860px]">
-                        Play a game against a light Stockfish bot that changes its strength to match your estimated level. It does not play to win: it aims for a draw and gives an advantage back. At the end it maps your scores, strengths, weaknesses and what to work on.
+                        Play a game against a light Stockfish bot that changes its strength to match your estimated level. It does not play to win: it aims for a draw and gives an advantage back. At the end it maps your scores, strengths, weaknesses and what to work on, and you can export the game to game review.
                     </p>
                 </div>
             </div>
@@ -604,6 +637,20 @@ export default function DiagnosticTrainer() {
                                 </button>
                             </div>
                         ) : null}
+
+                        <div className="flex flex-col gap-1">
+                            <button
+                                type="button"
+                                onClick={exportToReview}
+                                disabled={!entries.some(entry => entry.mover)}
+                                className={`h-10 px-4 rounded-borderRoundness text-sm font-extrabold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${phase === "finished" ? "bg-backgroundBoxBoxHighlighted hover:bg-backgroundBoxBoxHighlightedHover" : "bg-backgroundBoxBox text-foreground hover:bg-backgroundBoxBoxHover hover:text-foregroundHighlighted"}`}
+                            >
+                                Export to game review
+                            </button>
+                            <p className="text-[11px] text-foregroundGrey leading-snug text-center">
+                                Sends the moves to the analyzer and starts a full game review. It leaves this adaptive bot game.
+                            </p>
+                        </div>
                     </div>
                 </section>
 
