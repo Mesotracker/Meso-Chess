@@ -4,12 +4,16 @@
 // many great moves and brilliants still let strong players reach the top bands.
 // Great moves and brilliants are inside log10 but outside the square.
 // meanAccuracy is a fraction from 0 to 1 (80% = 0.8).
-// Wins, great moves and brilliants are rates per rated game, not totals, so a
-// day with few games can score as high as a busy day with the same quality.
-// Each rate is scaled to SKILL_REFERENCE_GAMES before it goes in the formula,
-// and small samples blend toward a typical starting rate, so a low activity
-// day or a rare-move gap does not drop the score to 0.
-// Elo, win rate and mean accuracy use the last SKILL_WINDOW_DAYS days. Great
+// Win rate, great moves and brilliants are rates per rated game, so a day with
+// few games can score as high as a busy day with the same quality. Each rate is
+// scaled to SKILL_REFERENCE_GAMES before it goes in the formula, and small
+// samples blend toward a typical starting rate, so a low activity day or a
+// rare-move gap does not drop the score to 0.
+// The wins input also counts win volume: each win in the window adds a bonus
+// that grows with the square root of the win count, so a few good wins still
+// count when the win rate is low.
+// Elo, win rate with the win volume bonus, and mean accuracy use the last
+// SKILL_WINDOW_DAYS days. Great
 // moves and brilliants use the shorter last SKILL_BONUS_WINDOW_DAYS days. The
 // index is recalculated for every day, so old games drop out instead of
 // compounding. Every input counts directly in the formula. The score is not
@@ -61,6 +65,9 @@ export const SKILL_GREAT_PRIOR_GAMES = 6
 export const SKILL_BRILLIANT_PRIOR_RATE = 0.02
 export const SKILL_BRILLIANT_PRIOR_GAMES = 6
 
+// Win volume bonus: SKILL_WIN_VOLUME_WEIGHT * sqrt(wins in the window).
+export const SKILL_WIN_VOLUME_WEIGHT = 4
+
 export const SKILL_INDEX_FORMULA = "log10((Elo × wins × mean accuracy)² × great moves × brilliants)"
 export const SKILL_INDEX_FORMULA_TEXT = `(${SKILL_INDEX_FORMULA} − 7) × 6`
 
@@ -68,6 +75,8 @@ export interface SkillInputs {
     elo: number,
     // Wins divided by rated games in the last SKILL_WINDOW_DAYS days, smoothed.
     winRate: number,
+    // Wins in the last SKILL_WINDOW_DAYS days, used for the volume bonus.
+    winVolume: number,
     // Mean accuracy as a fraction from 0 to 1 (80% = 0.8).
     meanAccuracy: number,
     // Great moves per rated game in the last SKILL_BONUS_WINDOW_DAYS days, smoothed.
@@ -114,6 +123,7 @@ export interface SkillPoint {
     elo: number,
     meanAccuracy: number,
     winRate: number,
+    winVolume: number,
     greatRate: number,
     brilliantRate: number,
 }
@@ -133,11 +143,16 @@ function smoothedRate(count: number, games: number, priorRate: number, priorGame
     return (count + priorRate * priorGames) / (games + priorGames)
 }
 
+export function winVolumeBonus(wins: number) {
+    return SKILL_WIN_VOLUME_WEIGHT * Math.sqrt(Math.max(0, wins))
+}
+
 export function computeSkillIndex(inputs: SkillInputs) {
-    const { elo, winRate, meanAccuracy, greatRate, brilliantRate } = inputs
+    const { elo, winRate, winVolume, meanAccuracy, greatRate, brilliantRate } = inputs
     // Scale the rates to the reference sample so the number of games in the
-    // window does not change the scale of the formula.
-    const wins = winRate * SKILL_REFERENCE_GAMES
+    // window does not change the scale of the formula. The wins input also gets
+    // a volume bonus, so a few good wins count even when the win rate is low.
+    const wins = winRate * SKILL_REFERENCE_GAMES + winVolumeBonus(winVolume)
     const greatMoves = greatRate * SKILL_REFERENCE_GAMES
     const brilliants = brilliantRate * SKILL_REFERENCE_GAMES
     const values = [elo, wins, meanAccuracy, greatMoves, brilliants]
@@ -288,6 +303,7 @@ function skillInputs(state: WindowSkillState): SkillInputs {
     return {
         elo: medianElo(state.elos),
         winRate: smoothedRate(state.wins, state.games, SKILL_WIN_PRIOR_RATE, SKILL_WIN_PRIOR_GAMES),
+        winVolume: state.wins,
         meanAccuracy: Math.min(1, Math.max(0, percent / 100)),
         greatRate: smoothedRate(state.greatMoves, state.bonusGames, SKILL_GREAT_PRIOR_RATE, SKILL_GREAT_PRIOR_GAMES),
         brilliantRate: smoothedRate(state.brilliants, state.bonusGames, SKILL_BRILLIANT_PRIOR_RATE, SKILL_BRILLIANT_PRIOR_GAMES),
@@ -421,6 +437,7 @@ export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: Sk
     const inputs: SkillInputs = {
         elo: dayInputs.elo,
         winRate: smoothedRate(wins, baseGames, SKILL_WIN_PRIOR_RATE, SKILL_WIN_PRIOR_GAMES),
+        winVolume: wins,
         meanAccuracy: dayInputs.meanAccuracy,
         greatRate: smoothedRate(greatMoves, bonusGames, SKILL_GREAT_PRIOR_RATE, SKILL_GREAT_PRIOR_GAMES),
         brilliantRate: smoothedRate(brilliants, bonusGames, SKILL_BRILLIANT_PRIOR_RATE, SKILL_BRILLIANT_PRIOR_GAMES),
@@ -443,6 +460,7 @@ export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: Sk
         elo: inputs.elo,
         meanAccuracy: inputs.meanAccuracy,
         winRate: inputs.winRate,
+        winVolume: inputs.winVolume,
         greatRate: inputs.greatRate,
         brilliantRate: inputs.brilliantRate,
     }
@@ -479,8 +497,8 @@ export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {
         index,
         level: getSkillLevelBand(index),
         inputs: last
-            ? { elo: last.elo, winRate: last.winRate, meanAccuracy: last.meanAccuracy, greatRate: last.greatRate, brilliantRate: last.brilliantRate }
-            : { elo: 0, winRate: 0, meanAccuracy: 0, greatRate: 0, brilliantRate: 0 },
+            ? { elo: last.elo, winRate: last.winRate, winVolume: last.winVolume, meanAccuracy: last.meanAccuracy, greatRate: last.greatRate, brilliantRate: last.brilliantRate }
+            : { elo: 0, winRate: 0, winVolume: 0, meanAccuracy: 0, greatRate: 0, brilliantRate: 0 },
         games: last?.games ?? 0,
         history: active,
         daily: allDays.length >= SKILL_DAILY_MIN_DAYS ? allDays : [],

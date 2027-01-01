@@ -304,7 +304,7 @@ export default function ReportResults(props: {
                                 <div className="grid grid-cols-2 navTop:grid-cols-3 gap-2">
                                     {[
                                         { label: "Elo input", value: `${summary.skill.inputs.elo}`, detail: `Median game Elo in last ${SKILL_WINDOW_DAYS} days` },
-                                        { label: "Win rate", value: `${Math.round(summary.skill.inputs.winRate * 100)}%`, detail: `Over ${summary.skill.games} rated games in last ${SKILL_WINDOW_DAYS} days` },
+                                        { label: "Win rate", value: `${Math.round(summary.skill.inputs.winRate * 100)}%`, detail: `${summary.skill.inputs.winVolume} ${summary.skill.inputs.winVolume === 1 ? "win" : "wins"} over ${summary.skill.games} rated games in last ${SKILL_WINDOW_DAYS} days` },
                                         { label: "Mean accuracy", value: `${(summary.skill.inputs.meanAccuracy * 100).toFixed(1)}%`, detail: "Weighted by rated moves" },
                                         { label: "Great moves", value: `${summary.skill.inputs.greatRate.toFixed(2)}`, detail: `Per rated game · last ${SKILL_BONUS_WINDOW_DAYS} days` },
                                         { label: "Brilliants", value: `${summary.skill.inputs.brilliantRate.toFixed(2)}`, detail: `Per rated game · last ${SKILL_BONUS_WINDOW_DAYS} days` },
