@@ -3,7 +3,7 @@ import { Chess, Color, KING, Move, PieceSymbol, Square } from "chess.js";
 import { getAllowedDiscoveredAttacks, getAllowedForks, getEnPrisePieces, getTacticalMotifs, getWinningMajorCapture, PIECE_VALUES } from "./tactics";
 import type { DiscoveredAttack, HangingMajor, TacticalMotifs, Target } from "./tactics";
 import type { moveRating } from "./ratings";
-import { afterMove, boardAt, countLegalMoves, hasMateInOne, legalMoves } from "./fastBoard";
+import { boardAt, countLegalMoves, hasMateInOne, legalMoves } from "./fastBoard";
 import { EXCELLENT_MAX_LOSS, INACCURACY_MAX_LOSS, MISTAKE_MAX_LOSS, ratingForLoss, winChance } from "./expectedPoints";
 import { getAproxMemory, wasmSupported, wasmThreadsSupported } from "./wasmChecks";
 import { cacheGet, cacheGetMany, cacheSet, cacheSetMany } from "./cache";
@@ -645,7 +645,7 @@ function materialBalance(fen: string, color: Color) {
 // and does not come from a position that is already completely winning. A
 // quiet sacrifice counts too. "Nearly best" is the Excellent limit.
 const BRILLIANT_MIN_EVAL = -0.8
-const BRILLIANT_MAX_EVAL_BEFORE = 6
+const BRILLIANT_MAX_EVAL_BEFORE = 8
 const BRILLIANT_MAX_MATERIAL_BEFORE = 8
 // Report scans use a 600-node search, which is too small to know the best
 // move. A sacrifice only needs to pass these wider limits to get a second
@@ -983,24 +983,16 @@ export function isSacrifice(move: Move, previousMove?: Move) {
 
     const offered = new Set(loose.map(piece => piece.square))
     const taken = move.captured ? PIECE_VALUES[move.captured] : 0
-    const opponent = invertColor(move.color)
 
-    // Only legal captures count, so a pinned attacker is no threat. If the
-    // mover wins a piece straight back, the offer was just a trade. A pawn or
-    // two in return is still a sacrifice, like Morphy's 10.Nxb5!!
+    // Only legal captures count, so a pinned attacker is no threat. A move
+    // that lets the opponent win a piece at once is a sacrifice even when the
+    // mover can win part of it back on the next move, as in a combination like
+    // Morphy's 13.Rxd7!!. The soundness checks decide if the offer is good.
     return legalMoves(after).some(capture => {
         if (!capture.captured || !offered.has(capture.to)) return false
 
         const lost = PIECE_VALUES[capture.captured] - taken
-        if (lost < SACRIFICE_MIN_COST) return false
-
-        const wonBack = afterMove(after, capture, () => Math.max(0, ...legalMoves(after).map(reply => {
-            if (!reply.captured || reply.captured === 'p') return 0
-            const defended = after.attackers(reply.to, opponent).length > 0
-            return PIECE_VALUES[reply.captured] - (defended ? PIECE_VALUES[reply.piece] : 0)
-        })))
-
-        return lost - wonBack >= SACRIFICE_MIN_COST
+        return lost >= SACRIFICE_MIN_COST
     })
 }
 
@@ -1855,7 +1847,8 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
             previousMove?: Move,
             shallowBrilliant: boolean,
             keyReview: boolean,
-            sacrifice: boolean,
+            // null lets the verified search check for a sacrifice again.
+            sacrifice: boolean | null,
             previousStaticEvals: string[][],
         }
         const verifyCandidates: VerifyCandidate[] = []
@@ -1936,7 +1929,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
                     previousMove: previousRawMove,
                     shallowBrilliant,
                     keyReview: keyReviewMove,
-                    sacrifice: movedSacrifice,
+                    sacrifice: lite ? null : movedSacrifice,
                     previousStaticEvals: previousStaticEvals.slice(0, 4),
                 })
             }
