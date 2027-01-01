@@ -3,6 +3,7 @@ import {
     SKILL_BONUS_WINDOW_DAYS,
     SKILL_INDEX_FORMULA_TEXT,
     SKILL_LEVEL_BANDS,
+    SKILL_REFERENCE_GAMES,
     SKILL_WINDOW_DAYS,
 } from "@/engine/skillIndex"
 
@@ -24,12 +25,13 @@ export default function SkillStudy(props: { currentBandId?: string }) {
 
             <ul className="text-xs text-foregroundGrey leading-snug list-disc pl-5 flex flex-col gap-1">
                 <li><span className="font-bold text-foreground">Elo</span> is the median estimated game rating in the last {SKILL_WINDOW_DAYS} days.</li>
-                <li><span className="font-bold text-foreground">Wins</span> counts the games won in the last {SKILL_WINDOW_DAYS} days. Losses add no win and no penalty; they only enter the Elo median and accuracy average.</li>
+                <li><span className="font-bold text-foreground">Wins</span> is the win rate in the last {SKILL_WINDOW_DAYS} days (wins divided by rated games), blended toward 50% when the sample is small. Losses and draws count as games without a win; they only enter the Elo median and accuracy average in other ways.</li>
                 <li><span className="font-bold text-foreground">Mean accuracy</span> is the average accuracy over rated moves in the last {SKILL_WINDOW_DAYS} days, written as a fraction from 0 to 1 (80% = 0.8).</li>
-                <li><span className="font-bold text-foreground">Great moves</span> and <span className="font-bold text-foreground">brilliants</span> are totals for the player in the last {SKILL_BONUS_WINDOW_DAYS} days. They are inside the log10 term, multiplied with the squared (Elo × wins × mean accuracy) term, so they raise the index without being squared.</li>
-                <li>Each day is recalculated: Elo, wins and accuracy come from the last {SKILL_WINDOW_DAYS} days, and great moves and brilliants come from the last {SKILL_BONUS_WINDOW_DAYS} days of rated games. Old games drop out, so the index does not compound.</li>
-                <li>The current index is the newest scored day in the last {SKILL_WINDOW_DAYS} days. A one-day report estimates the window from that day&apos;s games, multiplied by the lookback game counts, and counts wins from the win/loss results of earlier games without analyzing them. Longer ranges and All time check the earlier games when the index needs them.</li>
-                <li>A window with no wins, no great moves or no brilliant moves gives an index of 0, because the formula multiplies by all of them. The trend graph has one point for every calendar day. Days without a scored game hold the last scored value, so breaks do not drop the graph to 0, and a smooth curve joins the daily points.</li>
+                <li><span className="font-bold text-foreground">Great moves</span> and <span className="font-bold text-foreground">brilliants</span> are rates per rated game in the last {SKILL_BONUS_WINDOW_DAYS} days, blended toward a small typical rate when the sample is small. They are inside the log10 term, multiplied with the squared (Elo × wins × mean accuracy) term, so they raise the index without being squared.</li>
+                <li>Wins, great moves and brilliants are scaled to a {SKILL_REFERENCE_GAMES}-game reference sample before the formula uses them. A rate per game means a day with few games can score as high as a busy day with the same quality.</li>
+                <li>Each day is recalculated: Elo, win rate and accuracy come from the last {SKILL_WINDOW_DAYS} days, and great move and brilliant rates come from the last {SKILL_BONUS_WINDOW_DAYS} days of rated games. Old games drop out, so the index does not compound.</li>
+                <li>The current index is the newest scored day in the last {SKILL_WINDOW_DAYS} days. A one-day report estimates the window from that day&apos;s games and the win/loss results of earlier games without analyzing them. Longer ranges and All time check the earlier games when the index needs them.</li>
+                <li>Smoothed rates keep a day with few games or no rare move from dropping to 0. The trend graph has one point for every day with rated games. Rest days have no point, so the graph joins play days with a smooth curve and never holds a flat line across a break.</li>
             </ul>
 
             <div className="grid grid-cols-1 gap-2">

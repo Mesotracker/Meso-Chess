@@ -3,15 +3,19 @@
 // The offset and multiplier keep casual and club games low on the scale, while
 // many great moves and brilliants still let strong players reach the top bands.
 // Great moves and brilliants are inside log10 but outside the square.
-// meanAccuracy is a fraction from 0 to 1 (80% = 0.8). Losses add no wins and
-// no penalty to the formula; they only enter the Elo median and accuracy.
-// Elo, wins and mean accuracy use the last SKILL_WINDOW_DAYS days. Great moves
-// and brilliants use the shorter last SKILL_BONUS_WINDOW_DAYS days. The index
-// is recalculated for every day, so old games drop out instead of compounding.
-// Every input counts directly in the formula. The score is not held under an
-// Elo cap, so the trend keeps moving on every day with a scored game.
-// The graph has one point for each calendar day. Days without a scored game
-// hold the last scored value, so breaks do not drop the graph to 0.
+// meanAccuracy is a fraction from 0 to 1 (80% = 0.8).
+// Wins, great moves and brilliants are rates per rated game, not totals, so a
+// day with few games can score as high as a busy day with the same quality.
+// Each rate is scaled to SKILL_REFERENCE_GAMES before it goes in the formula,
+// and small samples blend toward a typical starting rate, so a low activity
+// day or a rare-move gap does not drop the score to 0.
+// Elo, win rate and mean accuracy use the last SKILL_WINDOW_DAYS days. Great
+// moves and brilliants use the shorter last SKILL_BONUS_WINDOW_DAYS days. The
+// index is recalculated for every day, so old games drop out instead of
+// compounding. Every input counts directly in the formula. The score is not
+// held under an Elo cap, so the trend keeps moving on every day with a game.
+// The graph has one point for each day with a rated game. Rest days have no
+// point, so the curve joins the play days and never holds a flat line.
 
 export interface SkillLevelBand {
     id: string,
@@ -44,16 +48,32 @@ export const SKILL_DAILY_MIN_DAYS = 5
 export const SKILL_WINDOW_DAYS = 30
 export const SKILL_BONUS_WINDOW_DAYS = 3
 
+// Wins, great moves and brilliants are rates per game. The formula multiplies
+// them by this reference sample so the index keeps the same 0-85 scale.
+export const SKILL_REFERENCE_GAMES = 75
+
+// Small samples blend with these starting rates, so a day with one game or a
+// window with no rare move still gets a score instead of 0.
+export const SKILL_WIN_PRIOR_RATE = 0.5
+export const SKILL_WIN_PRIOR_GAMES = 10
+export const SKILL_GREAT_PRIOR_RATE = 0.25
+export const SKILL_GREAT_PRIOR_GAMES = 6
+export const SKILL_BRILLIANT_PRIOR_RATE = 0.02
+export const SKILL_BRILLIANT_PRIOR_GAMES = 6
+
 export const SKILL_INDEX_FORMULA = "log10((Elo × wins × mean accuracy)² × great moves × brilliants)"
 export const SKILL_INDEX_FORMULA_TEXT = `(${SKILL_INDEX_FORMULA} − 7) × 6`
 
 export interface SkillInputs {
     elo: number,
-    wins: number,
+    // Wins divided by rated games in the last SKILL_WINDOW_DAYS days, smoothed.
+    winRate: number,
     // Mean accuracy as a fraction from 0 to 1 (80% = 0.8).
     meanAccuracy: number,
-    greatMoves: number,
-    brilliants: number,
+    // Great moves per rated game in the last SKILL_BONUS_WINDOW_DAYS days, smoothed.
+    greatRate: number,
+    // Brilliants per rated game in the last SKILL_BONUS_WINDOW_DAYS days, smoothed.
+    brilliantRate: number,
 }
 
 // Shape of a report game that the skill index needs. Kept structural so this
@@ -81,17 +101,21 @@ export interface SkillPoint {
     time: number,
     index: number,
     level: SkillLevelBand,
+    // Rated games in the last SKILL_WINDOW_DAYS days.
     games: number,
     gamesThatDay: number,
+    // Rated games in the last SKILL_BONUS_WINDOW_DAYS days.
+    bonusGames: number,
+    // Real totals in the windows, kept for labels and tooltips.
     wins: number,
-    elo: number,
-    meanAccuracy: number,
     greatMoves: number,
     brilliants: number,
-    // True when this day has no scored index of its own and holds the last
-    // scored value, so the daily graph stays flat across breaks.
-    carried: boolean,
-    carriedFromDayKey: string | null,
+    // Formula inputs (smoothed rates) for this day.
+    elo: number,
+    meanAccuracy: number,
+    winRate: number,
+    greatRate: number,
+    brilliantRate: number,
 }
 
 export type SkillDailyPoint = SkillPoint
@@ -105,8 +129,17 @@ export interface ReportSkillSummary {
     daily: SkillPoint[],
 }
 
+function smoothedRate(count: number, games: number, priorRate: number, priorGames: number) {
+    return (count + priorRate * priorGames) / (games + priorGames)
+}
+
 export function computeSkillIndex(inputs: SkillInputs) {
-    const { elo, wins, meanAccuracy, greatMoves, brilliants } = inputs
+    const { elo, winRate, meanAccuracy, greatRate, brilliantRate } = inputs
+    // Scale the rates to the reference sample so the number of games in the
+    // window does not change the scale of the formula.
+    const wins = winRate * SKILL_REFERENCE_GAMES
+    const greatMoves = greatRate * SKILL_REFERENCE_GAMES
+    const brilliants = brilliantRate * SKILL_REFERENCE_GAMES
     const values = [elo, wins, meanAccuracy, greatMoves, brilliants]
 
     if (!values.every(value => Number.isFinite(value))) return 0
@@ -177,12 +210,13 @@ interface WindowSkillState {
     wins: number,
     accuracyWeighted: number,
     ratedMoves: number,
+    bonusGames: number,
     greatMoves: number,
     brilliants: number,
 }
 
 function createWindowState(): WindowSkillState {
-    return { elos: [], games: 0, wins: 0, accuracyWeighted: 0, ratedMoves: 0, greatMoves: 0, brilliants: 0 }
+    return { elos: [], games: 0, wins: 0, accuracyWeighted: 0, ratedMoves: 0, bonusGames: 0, greatMoves: 0, brilliants: 0 }
 }
 
 function insertSorted(values: number[], value: number) {
@@ -221,6 +255,7 @@ function medianElo(values: number[]) {
 function addSkillGame(state: WindowSkillState, game: SkillGameInput) {
     insertSorted(state.elos, game.elo as number)
     state.games++
+    state.bonusGames++
     if (game.result === "win") state.wins++
     state.accuracyWeighted += (game.accuracy as number) * game.ratedMoves
     state.ratedMoves += game.ratedMoves
@@ -242,6 +277,7 @@ function removeBaseSkillGame(state: WindowSkillState, game: SkillGameInput) {
 }
 
 function removeBonusSkillGame(state: WindowSkillState, game: SkillGameInput) {
+    state.bonusGames = Math.max(0, state.bonusGames - 1)
     state.greatMoves = Math.max(0, state.greatMoves - (game.moveCounts.great ?? 0))
     state.brilliants = Math.max(0, state.brilliants - game.brilliants.total)
 }
@@ -251,10 +287,10 @@ function skillInputs(state: WindowSkillState): SkillInputs {
 
     return {
         elo: medianElo(state.elos),
-        wins: state.wins,
+        winRate: smoothedRate(state.wins, state.games, SKILL_WIN_PRIOR_RATE, SKILL_WIN_PRIOR_GAMES),
         meanAccuracy: Math.min(1, Math.max(0, percent / 100)),
-        greatMoves: state.greatMoves,
-        brilliants: state.brilliants,
+        greatRate: smoothedRate(state.greatMoves, state.bonusGames, SKILL_GREAT_PRIOR_RATE, SKILL_GREAT_PRIOR_GAMES),
+        brilliantRate: smoothedRate(state.brilliants, state.bonusGames, SKILL_BRILLIANT_PRIOR_RATE, SKILL_BRILLIANT_PRIOR_GAMES),
     }
 }
 
@@ -271,8 +307,8 @@ function pad2(value: number) {
 
 // One point per calendar day from the first rated game to the last. Each point
 // is recalculated from the rated games in the rolling windows that end on that
-// day: Elo, wins and accuracy from the last SKILL_WINDOW_DAYS days; great moves
-// and brilliants from the last SKILL_BONUS_WINDOW_DAYS days.
+// day: Elo, win rate and accuracy from the last SKILL_WINDOW_DAYS days; great
+// moves and brilliants from the last SKILL_BONUS_WINDOW_DAYS days.
 export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     const rated = ratedSkillGames(games)
     if (!rated.length) return []
@@ -325,10 +361,12 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
             time: dayStart,
             gamesThatDay,
             games: state.games,
+            bonusGames: state.bonusGames,
+            wins: state.wins,
+            greatMoves: state.greatMoves,
+            brilliants: state.brilliants,
             index,
             level: getSkillLevelBand(index),
-            carried: false,
-            carriedFromDayKey: null,
             ...inputs,
         })
     }
@@ -336,48 +374,28 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     return points
 }
 
-// Days with a score of 0 are left out of the meter. A break empties the 3-day
-// bonus window, and using that as the current index would show 0.
+// Days with rated games but no score are left out of the meter. This is rare
+// with smoothed rates, but keeps the meter away from a 0 on a weak sample.
 function scoredSkillPoints(points: SkillPoint[]) {
     return points.filter(point => point.gamesThatDay > 0 && point.index > 0)
 }
 
-// One point for every calendar day between the first and last rated game.
-// A day without a scored game holds the last scored value, so the graph keeps
-// a daily interval and does not drop to 0 during breaks. Days before the first
-// scored day keep their real value (usually 0).
-function carrySkillHistory(points: SkillPoint[]): SkillPoint[] {
-    let lastScored: SkillPoint | null = null
-
-    return points.map(point => {
-        if (point.gamesThatDay > 0 && point.index > 0) {
-            lastScored = point
-            return point
-        }
-
-        if (!lastScored) return point
-
-        return {
-            ...point,
-            index: lastScored.index,
-            level: lastScored.level,
-            carried: true,
-            carriedFromDayKey: lastScored.dayKey,
-        }
-    })
+// Every day with at least one rated game. Rest days get no point, so the graph
+// spans them on the time axis instead of holding a flat line.
+function activeSkillPoints(points: SkillPoint[]) {
+    return points.filter(point => point.gamesThatDay > 0)
 }
 
-// Daily skill points for the graph: one point per calendar day, with the last
-// scored value held across days without a new score.
+// Daily skill points for the graph: one point for each day with rated games.
 export function buildSkillHistory(games: SkillGameInput[]): SkillPoint[] {
-    return carrySkillHistory(buildSkillDailyHistory(games))
+    return activeSkillPoints(buildSkillDailyHistory(games))
 }
 
 // One-day reports do not analyze the earlier games in the 30-day window.
 // Instead the analyzed day is the sample: Elo and mean accuracy stay the same,
-// great moves and brilliants are multiplied by the games in the 3-day bonus
-// window, and wins count the real results of the lookback games plus the day.
-// Losses only come in through the day's Elo and accuracy, as in the full scan.
+// win rate counts the real results of the lookback games plus the day, and
+// great moves and brilliants assume the earlier games in the bonus window had
+// the same rates as the day.
 export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: SkillLookbackGame[]): ReportSkillSummary {
     const rated = ratedSkillGames(games)
     if (!rated.length) return buildSkillSummary(games)
@@ -394,16 +412,18 @@ export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: Sk
 
     const earlier = lookback.filter(game => game.endTime < dayStart)
     const windowGames = earlier.filter(game => game.endTime >= windowStart)
-    const bonusGames = earlier.filter(game => game.endTime >= bonusWindowStart)
+    const bonusLookback = earlier.filter(game => game.endTime >= bonusWindowStart)
     const wins = dayState.wins + windowGames.filter(game => game.result === "win").length
     const baseGames = rated.length + windowGames.length
-    const bonusRatio = Math.max(1, (rated.length + bonusGames.length) / rated.length)
+    const bonusGames = rated.length + bonusLookback.length
+    const greatMoves = dayInputs.greatRate * bonusGames
+    const brilliants = dayInputs.brilliantRate * bonusGames
     const inputs: SkillInputs = {
         elo: dayInputs.elo,
-        wins,
+        winRate: smoothedRate(wins, baseGames, SKILL_WIN_PRIOR_RATE, SKILL_WIN_PRIOR_GAMES),
         meanAccuracy: dayInputs.meanAccuracy,
-        greatMoves: Math.round(dayState.greatMoves * bonusRatio),
-        brilliants: Math.round(dayState.brilliants * bonusRatio),
+        greatRate: smoothedRate(greatMoves, bonusGames, SKILL_GREAT_PRIOR_RATE, SKILL_GREAT_PRIOR_GAMES),
+        brilliantRate: smoothedRate(brilliants, bonusGames, SKILL_BRILLIANT_PRIOR_RATE, SKILL_BRILLIANT_PRIOR_GAMES),
     }
     const index = computeSkillIndex(inputs)
     const level = getSkillLevelBand(index)
@@ -416,13 +436,15 @@ export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: Sk
         level,
         games: baseGames,
         gamesThatDay: rated.length,
+        bonusGames,
         wins,
+        greatMoves: Math.round(greatMoves),
+        brilliants: Math.round(brilliants),
         elo: inputs.elo,
         meanAccuracy: inputs.meanAccuracy,
-        greatMoves: inputs.greatMoves,
-        brilliants: inputs.brilliants,
-        carried: false,
-        carriedFromDayKey: null,
+        winRate: inputs.winRate,
+        greatRate: inputs.greatRate,
+        brilliantRate: inputs.brilliantRate,
     }
 
     return {
@@ -437,10 +459,10 @@ export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: Sk
 
 export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {
     const allDays = buildSkillDailyHistory(games)
-    // The meter stays on scored days, so a break or a day without bonus moves
-    // does not drop the shown index to 0. The graph shows every calendar day.
+    const active = activeSkillPoints(allDays)
+    // The meter stays on scored days, so a weak sample does not drop the shown
+    // index to 0. The graph shows every day with rated games.
     const scored = scoredSkillPoints(allDays)
-    const history = carrySkillHistory(allDays)
     const latest = allDays[allDays.length - 1]
     // The current index uses the newest scored day inside the last
     // SKILL_WINDOW_DAYS days. A scored day older than that is stale, and this
@@ -457,10 +479,10 @@ export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {
         index,
         level: getSkillLevelBand(index),
         inputs: last
-            ? { elo: last.elo, wins: last.wins, meanAccuracy: last.meanAccuracy, greatMoves: last.greatMoves, brilliants: last.brilliants }
-            : { elo: 0, wins: 0, meanAccuracy: 0, greatMoves: 0, brilliants: 0 },
+            ? { elo: last.elo, winRate: last.winRate, meanAccuracy: last.meanAccuracy, greatRate: last.greatRate, brilliantRate: last.brilliantRate }
+            : { elo: 0, winRate: 0, meanAccuracy: 0, greatRate: 0, brilliantRate: 0 },
         games: last?.games ?? 0,
-        history,
+        history: active,
         daily: allDays.length >= SKILL_DAILY_MIN_DAYS ? allDays : [],
     }
 }
