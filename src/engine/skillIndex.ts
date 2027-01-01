@@ -10,9 +10,8 @@
 // is recalculated for every day, so old games drop out instead of compounding.
 // Every input counts directly in the formula. The score is not held under an
 // Elo cap, so the trend keeps moving on every day with a scored game.
-// The graph has one point for each day with a scored game. Rest days and days
-// with a score of 0 are left out, so breaks do not drop the graph to 0 and the
-// curve never holds a flat line across empty days.
+// The graph has one point for each calendar day. Days without a scored game
+// hold the last scored value, so breaks do not drop the graph to 0.
 
 export interface SkillLevelBand {
     id: string,
@@ -89,6 +88,10 @@ export interface SkillPoint {
     meanAccuracy: number,
     greatMoves: number,
     brilliants: number,
+    // True when this day has no scored index of its own and holds the last
+    // scored value, so the daily graph stays flat across breaks.
+    carried: boolean,
+    carriedFromDayKey: string | null,
 }
 
 export type SkillDailyPoint = SkillPoint
@@ -324,6 +327,8 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
             games: state.games,
             index,
             level: getSkillLevelBand(index),
+            carried: false,
+            carriedFromDayKey: null,
             ...inputs,
         })
     }
@@ -331,17 +336,41 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     return points
 }
 
-// A break empties the 3-day bonus window, and a day without a scored game or
-// with a score of 0 would make the graph plunge and jump back. The graph uses
-// only scored days, and the smooth curve joins them directly.
+// Days with a score of 0 are left out of the meter. A break empties the 3-day
+// bonus window, and using that as the current index would show 0.
 function scoredSkillPoints(points: SkillPoint[]) {
     return points.filter(point => point.gamesThatDay > 0 && point.index > 0)
 }
 
-// Scored skill points for the graph: one point for each day with a rated game
-// and a score above 0. Rest days are left out, so there is no held flat line.
+// One point for every calendar day between the first and last rated game.
+// A day without a scored game holds the last scored value, so the graph keeps
+// a daily interval and does not drop to 0 during breaks. Days before the first
+// scored day keep their real value (usually 0).
+function carrySkillHistory(points: SkillPoint[]): SkillPoint[] {
+    let lastScored: SkillPoint | null = null
+
+    return points.map(point => {
+        if (point.gamesThatDay > 0 && point.index > 0) {
+            lastScored = point
+            return point
+        }
+
+        if (!lastScored) return point
+
+        return {
+            ...point,
+            index: lastScored.index,
+            level: lastScored.level,
+            carried: true,
+            carriedFromDayKey: lastScored.dayKey,
+        }
+    })
+}
+
+// Daily skill points for the graph: one point per calendar day, with the last
+// scored value held across days without a new score.
 export function buildSkillHistory(games: SkillGameInput[]): SkillPoint[] {
-    return scoredSkillPoints(buildSkillDailyHistory(games))
+    return carrySkillHistory(buildSkillDailyHistory(games))
 }
 
 // One-day reports do not analyze the earlier games in the 30-day window.
@@ -392,6 +421,8 @@ export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: Sk
         meanAccuracy: inputs.meanAccuracy,
         greatMoves: inputs.greatMoves,
         brilliants: inputs.brilliants,
+        carried: false,
+        carriedFromDayKey: null,
     }
 
     return {
@@ -406,10 +437,10 @@ export function buildEstimatedSkillSummary(games: SkillGameInput[], lookback: Sk
 
 export function buildSkillSummary(games: SkillGameInput[]): ReportSkillSummary {
     const allDays = buildSkillDailyHistory(games)
-    // Keep the graph on scored days, so a break or a day without bonus moves
-    // does not drop the graph to 0.
+    // The meter stays on scored days, so a break or a day without bonus moves
+    // does not drop the shown index to 0. The graph shows every calendar day.
     const scored = scoredSkillPoints(allDays)
-    const history = scored
+    const history = carrySkillHistory(allDays)
     const latest = allDays[allDays.length - 1]
     // The current index uses the newest scored day inside the last
     // SKILL_WINDOW_DAYS days. A scored day older than that is stale, and this
