@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2D6A4F"/><stop offset="1" stop-color="#081C15"/></linearGradient>
+  <clipPath id="frame"><rect width="120" height="120" rx="26"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+  <rect width="120" height="120" fill="url(#bg)"/>
+  <circle cx="60" cy="58" r="43" fill="#FFFFFF" opacity=".1"/>
+  <g fill="#ffffff" opacity="0.1"><rect x="84" y="-6" width="14" height="14"/><rect x="112" y="-6" width="14" height="14"/><rect x="98" y="8" width="14" height="14"/><rect x="84" y="22" width="14" height="14"/><rect x="112" y="22" width="14" height="14"/><rect x="98" y="36" width="14" height="14"/></g><path d="M20 20 Q21.54 25.46 27 27 Q21.54 28.54 20 34 Q18.46 28.54 13 27 Q18.46 25.46 20 20 Z" fill="#FFE066" opacity="0.8"/><path d="M101 76 Q102.1 79.9 106 81 Q102.1 82.1 101 86 Q99.9 82.1 96 81 Q99.9 79.9 101 76 Z" fill="#FFFFFF" opacity="0.65"/><path d="M95 22 L99 16 L103 22 L99 28 Z" fill="#FFFFFF" opacity=".35"/>
+  
+  <path d="M10 120 C10 100 28 88 48 88 H72 C92 88 110 100 110 120 Z" fill="#111827"/>
+  <rect x="52" y="73" width="16" height="19" rx="7" fill="#6B7280"/>
+  
+  <ellipse cx="60" cy="57" rx="22" ry="25" fill="#D1D5DB"/>
+  <path d="M50 88 L60 102 L70 88 Z" fill="#34D399"/><path d="M60 98 V118" stroke="#34D399" stroke-width="2"/>
+    <path d="M42 40 L48 28 L54 36 H66 L72 28 L78 40 Z" fill="#34D399"/>
+    <path d="M52 24 H68 L72 34 H48 Z" fill="#6EE7B7"/>
+    <circle cx="60" cy="29" r="3" fill="#FFE066"/>
+    <rect x="42" y="48" width="36" height="22" rx="11" fill="#111827"/>
+    <circle cx="50" cy="59" r="4" fill="#34D399"/>
+    <circle cx="70" cy="59" r="4" fill="#34D399"/>
+    <circle cx="50" cy="59" r="1.6" fill="#ECFDF5"/>
+    <circle cx="70" cy="59" r="1.6" fill="#ECFDF5"/>
+    <path d="M52 76 Q60 82 68 76" fill="none" stroke="#374151" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M42 57 H38 V67 H42 M78 57 H82 V67 H78" fill="none" stroke="#6B7280" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M36 78 Q60 90 84 78" fill="none" stroke="#34D399" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="4 4" opacity=".7"/>
+  <rect x="1" y="1" width="118" height="118" rx="25" fill="none" stroke="#000000" stroke-opacity=".14" stroke-width="2"/>
+</g>
+</svg>

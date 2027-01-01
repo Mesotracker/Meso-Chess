@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
+import Image from "next/image"
 import { Chess } from "chess.js"
 import type { Color, PieceSymbol, Square } from "chess.js"
 import DiagnosticBoard from "@/components/diagnostic/diagnosticBoard"
 import type { BoardMove } from "@/components/diagnostic/diagnosticBoard"
+import { botSpriteSrc } from "./botSprite"
 import { DiagnosticEngine, outcomeFromChess } from "@/engine/diagnosticBot"
 import {
     BOTS,
@@ -49,15 +51,27 @@ function BotCard(props: { bot: BotPersona, selected: boolean, disabled: boolean,
             onClick={props.onSelect}
             disabled={disabled}
             aria-pressed={selected}
-            className={`text-left rounded-borderRoundness p-2.5 flex flex-col gap-1 border transition-colors ${selected ? "bg-backgroundBoxBoxHighlighted text-black border-transparent" : "bg-backgroundBoxBox hover:bg-backgroundBoxBoxHover text-foreground border-backgroundBoxBox"} ${disabled ? "opacity-60 cursor-not-allowed" : ""}`}
+            className={`text-left rounded-borderRoundness p-2.5 flex flex-col gap-1.5 border transition-colors ${selected ? "bg-backgroundBoxBoxHighlighted text-black border-transparent" : "bg-backgroundBoxBox hover:bg-backgroundBoxBoxHover text-foreground border-backgroundBoxBox"} ${disabled ? "opacity-60 cursor-not-allowed" : ""}`}
         >
-            <div className="flex flex-row justify-between items-baseline gap-2">
-                <span className={`font-extrabold text-sm ${selected ? "text-black" : "text-foreground"}`}>{bot.name}</span>
-                <span className={`text-xs font-extrabold whitespace-nowrap ${selected ? "text-black" : "text-backgroundBoxBoxHighlightedHover"}`}>
-                    Elo {bot.displayRating ?? bot.rating}
-                </span>
+            <div className="flex flex-row items-center gap-2.5">
+                <Image
+                    draggable={false}
+                    src={botSpriteSrc(bot.id)}
+                    alt=""
+                    width={44}
+                    height={44}
+                    className={`w-11 h-11 shrink-0 rounded-borderRoundness ${selected ? "ring-2 ring-black/15" : ""}`}
+                />
+                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                    <div className="flex flex-row flex-wrap justify-between items-baseline gap-x-2 gap-y-0.5">
+                        <span className={`font-extrabold text-sm ${selected ? "text-black" : "text-foreground"}`}>{bot.name}</span>
+                        <span className={`text-xs font-extrabold whitespace-nowrap ${selected ? "text-black" : "text-backgroundBoxBoxHighlightedHover"}`}>
+                            Elo {bot.displayRating ?? bot.rating}
+                        </span>
+                    </div>
+                    <span className={`text-[11px] font-bold ${selected ? "text-black/75" : "text-foregroundGrey"}`}>{bot.tagline}</span>
+                </div>
             </div>
-            <span className={`text-[11px] font-bold ${selected ? "text-black/75" : "text-foregroundGrey"}`}>{bot.tagline}</span>
             <span className={`text-xs leading-snug ${selected ? "text-black/80" : "text-foregroundGrey"}`}>{bot.description}</span>
             <div className="flex flex-row flex-wrap gap-1 mt-0.5">
                 {bot.tags.map(tag => (
@@ -352,9 +366,9 @@ export default function BotTrainer() {
                         : "Game over."
 
     return (
-        <div className="w-full max-w-[1180px] mx-auto flex flex-col gap-4 py-2">
+        <div className="w-full flex flex-col gap-4">
             <div className="flex flex-col gap-1">
-                <h1 className="text-3xl font-extrabold text-foreground">Play bots</h1>
+                <h2 className="text-xl font-extrabold text-foreground">Play bots</h2>
                 <p className="text-foregroundGrey max-w-[860px]">
                     Pick a bot with its own Elo and playing style. Every bot uses light Stockfish with its own move preferences: Tal attacks and sacrifices, Fischer plays with high accuracy, and lower-Elo bots make human-like mistakes. After the game, export it to game review.
                 </p>
@@ -367,9 +381,19 @@ export default function BotTrainer() {
             <div className="grid grid-cols-1 vertical:grid-cols-[minmax(0,500px)_minmax(0,1fr)] gap-4 items-start">
                 <section className="bg-backgroundBox rounded-borderRoundness p-4 flex flex-col gap-3 min-w-0">
                     <div className="flex flex-row flex-wrap justify-between items-start gap-2">
-                        <div className="min-w-0">
-                            <h2 className="font-extrabold text-lg text-foreground leading-tight">{bot.name}</h2>
-                            <p className="text-xs text-foregroundGrey">{bot.title} · {bot.tagline}</p>
+                        <div className="flex flex-row items-center gap-3 min-w-0 flex-1">
+                            <Image
+                                draggable={false}
+                                src={botSpriteSrc(bot.id)}
+                                alt=""
+                                width={56}
+                                height={56}
+                                className="w-14 h-14 shrink-0 rounded-borderRoundness"
+                            />
+                            <div className="min-w-0">
+                                <h2 className="font-extrabold text-lg text-foreground leading-tight">{bot.name}</h2>
+                                <p className="text-xs text-foregroundGrey">{bot.title} · {bot.tagline}</p>
+                            </div>
                         </div>
                         <span className="bg-backgroundBoxBox rounded-borderRoundness px-2.5 py-1 text-xs font-extrabold text-foreground whitespace-nowrap">
                             Elo {bot.displayRating ?? bot.rating}

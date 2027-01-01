@@ -1,11 +1,13 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import Image from "next/image"
 import { Chess } from "chess.js"
 import type { Color, Square } from "chess.js"
 import DiagnosticBoard from "./diagnosticBoard"
 import type { BoardMove } from "./diagnosticBoard"
 import DiagnosticReportView from "./diagnosticReport"
+import { botSpriteSrc } from "@/components/bots/botSprite"
 import {
     buildDiagnosticReport,
     chooseBotMove,
@@ -511,12 +513,22 @@ export default function DiagnosticTrainer() {
                         : "Game over."
 
     return (
-        <div className="w-full max-w-[1180px] mx-auto flex flex-col gap-4 py-2">
-            <div className="flex flex-col gap-1">
-                <h1 className="text-3xl font-extrabold text-foreground">Diagnostic bot</h1>
-                <p className="text-foregroundGrey max-w-[860px]">
-                    Play a game against a light Stockfish bot. It does not play to win: it aims for a draw and gives an advantage back. After each move it changes its strength to match your estimated level. At the end it maps your scores, strengths, weaknesses and what to work on.
-                </p>
+        <div className="w-full flex flex-col gap-4">
+            <div className="flex flex-row items-center gap-3">
+                <Image
+                    draggable={false}
+                    src={botSpriteSrc("adaptive")}
+                    alt=""
+                    width={52}
+                    height={52}
+                    className="w-[52px] h-[52px] shrink-0 rounded-borderRoundness"
+                />
+                <div className="flex flex-col gap-1 min-w-0">
+                    <h2 className="text-xl font-extrabold text-foreground">Adaptive bot</h2>
+                    <p className="text-foregroundGrey max-w-[860px]">
+                        Play a game against a light Stockfish bot that changes its strength to match your estimated level. It does not play to win: it aims for a draw and gives an advantage back. At the end it maps your scores, strengths, weaknesses and what to work on.
+                    </p>
+                </div>
             </div>
 
             {error ? (

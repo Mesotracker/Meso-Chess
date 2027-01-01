@@ -1,11 +1,11 @@
 import type { Metadata } from "next"
 import Nav from "@/components/nav/nav"
-import BotTrainer from "@/components/bots/botTrainer"
+import BotsHub from "@/components/bots/botsHub"
 import ConfigContextProvider from "@/context/config"
 
 export const metadata: Metadata = {
-    title: "Play Bots - MESO Chess",
-    description: "Play chess bots with different Elo levels and playing styles, from Magnus Carlsen and Mikhail Tal to Martin, and export your game to game review.",
+    title: "Bots - MESO Chess",
+    description: "Play chess bots with different Elo levels and playing styles, or use the adaptive bot that matches your level and maps your strengths, weaknesses and what to work on.",
 }
 
 export default function BotsPage() {
@@ -15,7 +15,7 @@ export default function BotsPage() {
                 <Nav />
             </header>
             <main className="flex-1 min-w-0 w-full h-full overflow-y-auto p-3 vertical:p-6">
-                <BotTrainer />
+                <BotsHub />
             </main>
         </ConfigContextProvider>
     )

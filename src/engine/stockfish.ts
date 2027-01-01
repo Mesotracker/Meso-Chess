@@ -1013,10 +1013,10 @@ function isForced(move: Move) {
 // best move is not the same kind of threat. Retreats and simple recaptures
 // do not count. Chess.com also checks whether players at your rating would
 // play the move; this engine uses one rule for all ratings.
-type ThreatKind = 'sacrifice' | 'fork' | 'pin' | 'skewer' | 'discovery' | 'mateThreat'
+export type ThreatKind = 'sacrifice' | 'fork' | 'pin' | 'skewer' | 'discovery' | 'mateThreat'
 
 // Moving a piece toward your own first rank is a retreat.
-function isRetreat(move: Move) {
+export function isRetreat(move: Move) {
     if (move.piece === 'p') return false
 
     const from = formatSquare(move.from)
@@ -1041,7 +1041,7 @@ function threatensMateInOne(move: Move) {
     return hasMateInOne(boardAt([fields[0], move.color, fields[2], '-', '0', '1'].join(' ')))
 }
 
-function getMoveThreatKinds(move: Move, sacrifice?: boolean): Set<ThreatKind> {
+export function getMoveThreatKinds(move: Move, sacrifice?: boolean): Set<ThreatKind> {
     const kinds = new Set<ThreatKind>()
     const motifs = getTacticalMotifs(move)
 

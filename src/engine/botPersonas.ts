@@ -1,6 +1,8 @@
 import { Chess } from "chess.js"
-import type { Color, PieceSymbol, Square } from "chess.js"
+import type { Color, Move, PieceSymbol, Square } from "chess.js"
 import type { DiagnosticCandidate } from "./diagnosticBot"
+import { EXCELLENT_MAX_LOSS, INACCURACY_MAX_LOSS } from "./expectedPoints"
+import { getMoveThreatKinds, isRetreat, isSacrifice } from "./stockfish"
 import { PIECE_VALUES } from "./tactics"
 
 // ---------------------------------------------------------------------------
@@ -37,6 +39,13 @@ export interface BotPersona {
     temperatureScale?: number
     nodesScale?: number
     randomMoveChance?: number
+    // Play a Brilliant or Tricky move when one is available, whatever the level is.
+    huntsHighlights?: boolean
+    // Preferred first moves, keyed by SAN. Use "default" as the fallback.
+    openingPlan?: {
+        white?: string[]
+        black?: Record<string, string[]>
+    }
 }
 
 export interface BotSearchProfile {
@@ -127,9 +136,12 @@ const TAL_STYLE: Partial<BotStyle> = {
     check: 0.9,
     kingAttack: 1.15,
     sacrifice: 1.85,
-    capture: 0.35,
-    development: 0.18,
+    capture: 0.4,
+    development: 0.3,
+    center: 0.25,
     queen: 0.2,
+    pawn: 0.12,
+    promotion: 0.8,
 }
 
 const FISCHER_STYLE: Partial<BotStyle> = {
@@ -192,6 +204,17 @@ export const BOTS: BotPersona[] = [
         tags: ["Beginner", "Random", "Loose pieces"],
         style: BEGINNER_STYLE,
         randomMoveChance: 0.55,
+    },
+    {
+        id: "baby-gotham",
+        name: "Baby Gotham",
+        title: "Tiny Gotham · 400 Elo",
+        rating: 400,
+        tagline: "400 Elo, with flashes of genius",
+        description: "Plays like a 400 Elo beginner. But when a brilliant or tricky move is on the board, he always plays it.",
+        tags: ["400 Elo", "Brilliant hunter", "Tricky"],
+        style: { ...BEGINNER_STYLE, check: 0.9, kingAttack: 0.8, sacrifice: 0.6, queen: 0.45 },
+        huntsHighlights: true,
     },
     {
         id: "harrymack",
@@ -364,6 +387,16 @@ export const BOTS: BotPersona[] = [
         tags: ["World Champion", "Sacrifices", "King attack"],
         style: TAL_STYLE,
         temperatureScale: 1.1,
+        openingPlan: {
+            white: ["e4"],
+            black: {
+                e4: ["c5"],
+                d4: ["Nf6"],
+                c4: ["Nf6"],
+                Nf3: ["Nf6"],
+                default: ["c5", "Nf6"],
+            },
+        },
     },
     {
         id: "capablanca",
@@ -478,10 +511,10 @@ const LEVEL_TABLE: LevelPoint[] = [
     { rating: 1800, nodes: 22000, temperature: 0.2, random: 0.025 },
     { rating: 2000, nodes: 30000, temperature: 0.15, random: 0.012 },
     { rating: 2400, nodes: 48000, temperature: 0.09, random: 0.003 },
-    { rating: 2600, nodes: 64000, temperature: 0.062, random: 0 },
-    { rating: 2700, nodes: 72000, temperature: 0.048, random: 0 },
-    { rating: 2800, nodes: 84000, temperature: 0.038, random: 0 },
-    { rating: 2900, nodes: 96000, temperature: 0.03, random: 0 },
+    { rating: 2600, nodes: 64000, temperature: 0.026, random: 0 },
+    { rating: 2700, nodes: 72000, temperature: 0.016, random: 0 },
+    { rating: 2800, nodes: 84000, temperature: 0.01, random: 0 },
+    { rating: 2900, nodes: 96000, temperature: 0.007, random: 0 },
 ]
 
 function clamp(value: number, min: number, max: number) {
@@ -621,19 +654,179 @@ function moveFeatures(position: Chess, candidate: DiagnosticCandidate): BotStyle
 // Move choice
 // ---------------------------------------------------------------------------
 
-function pickRandomLegal(position: Chess, random: () => number): BotMove | null {
-    const legal = position.moves({ verbose: true })
+function pickRandomLegal(legal: Move[], random: () => number): BotMove | null {
     if (!legal.length) return null
     const pick = legal[Math.min(legal.length - 1, Math.floor(clamp(random(), 0, 0.999999) * legal.length))]
-    return {
-        from: pick.from as Square,
-        to: pick.to as Square,
-        promotion: pick.promotion as PieceSymbol | undefined,
-    }
+    return { from: pick.from, to: pick.to, promotion: pick.promotion as PieceSymbol | undefined }
 }
 
 function candidateMove(candidate: DiagnosticCandidate): BotMove {
     return { from: candidate.from, to: candidate.to, promotion: candidate.promotion }
+}
+
+function findLegalMove(legal: Move[], candidate: DiagnosticCandidate) {
+    return legal.find(move => move.from === candidate.from
+        && move.to === candidate.to
+        && (move.promotion ?? undefined) === (candidate.promotion ?? undefined))
+}
+
+function materialBalance(position: Chess, color: Color) {
+    let balance = 0
+    for (const row of position.board()) {
+        for (const piece of row) {
+            if (!piece || piece.type === "k") continue
+            balance += piece.color === color ? PIECE_VALUES[piece.type] : -PIECE_VALUES[piece.type]
+        }
+    }
+    return balance
+}
+
+// Uses the same rules as the game review: a Brilliant is a sound sacrifice
+// that is best or nearly best, and a Tricky move is a slightly worse move
+// (Good or Inaccuracy) that makes a threat the best move does not make.
+// Baby Gotham plays the best Brilliant, or else the best Tricky move.
+function findHighlightMove(position: Chess, candidates: DiagnosticCandidate[], legal: Move[]): DiagnosticCandidate | null {
+    if (!candidates.length) return null
+
+    const best = candidates.reduce((top, candidate) => candidate.winChance > top.winChance ? candidate : top, candidates[0])
+    const bestChance = clamp(best.winChance, 0, 1)
+    const bestMove = findLegalMove(legal, best)
+    if (!bestMove) return null
+
+    const bestIsMate = best.score.kind === "mate"
+    const bestKinds = getMoveThreatKinds(bestMove, isSacrifice(bestMove))
+    const beforeMaterial = materialBalance(position, position.turn())
+
+    let bestBrilliant: DiagnosticCandidate | null = null
+    let bestTricky: DiagnosticCandidate | null = null
+
+    for (const candidate of candidates) {
+        const move = findLegalMove(legal, candidate)
+        if (!move) continue
+
+        const chance = clamp(candidate.winChance, 0, 1)
+        const loss = Math.max(0, bestChance - chance)
+        const candidateIsMate = candidate.score.kind === "mate"
+        const sacrifice = isSacrifice(move)
+
+        if (sacrifice) {
+            const nearBest = loss <= EXCELLENT_MAX_LOSS
+            const terminalBrilliant = candidateIsMate && candidate.score.value > 0
+            const soundBrilliant = !candidateIsMate
+                && !bestIsMate
+                && candidate.evalPawns >= -0.8
+                && best.evalPawns < 6
+                && beforeMaterial < 8
+
+            if (nearBest && (terminalBrilliant || soundBrilliant)) {
+                if (!bestBrilliant || chance > clamp(bestBrilliant.winChance, 0, 1)) bestBrilliant = candidate
+                continue
+            }
+        }
+
+        if (
+            !candidateIsMate
+            && !bestIsMate
+            && loss > EXCELLENT_MAX_LOSS
+            && loss <= INACCURACY_MAX_LOSS
+            && !isRetreat(move)
+        ) {
+            const threatKinds = getMoveThreatKinds(move, sacrifice)
+            if (threatKinds.size && !Array.from(threatKinds).some(kind => bestKinds.has(kind))) {
+                if (!bestTricky || chance > clamp(bestTricky.winChance, 0, 1)) bestTricky = candidate
+            }
+        }
+    }
+
+    return bestBrilliant ?? bestTricky
+}
+
+// Engine scores stop at ten pawns in the win-chance curve. For move choice we
+// also keep the raw score so a winning bot does not treat every winning move
+// as equal. Mates are far above any normal score, and a faster mate is better.
+function moveStrength(candidate: DiagnosticCandidate) {
+    const { kind, value } = candidate.score
+    if (kind === "mate") {
+        const distance = Math.max(1, Math.abs(value))
+        const bonus = 1 / (distance + 1)
+        return value > 0 ? 100 + bonus : -100 - bonus
+    }
+    return clamp(value / 100, -60, 60)
+}
+
+function nonPawnMaterial(position: Chess) {
+    let total = 0
+    for (const row of position.board()) {
+        for (const piece of row) {
+            if (!piece || piece.type === "p" || piece.type === "k") continue
+            total += PIECE_VALUES[piece.type]
+        }
+    }
+    return total
+}
+
+function movesPassedPawn(position: Chess, candidate: DiagnosticCandidate) {
+    const piece = position.get(candidate.from)
+    if (!piece || piece.type !== "p") return false
+
+    const direction = piece.color === "w" ? 1 : -1
+    const fromFile = candidate.from.charCodeAt(0) - 97
+    const fromRank = Number(candidate.from[1])
+
+    for (const row of position.board()) {
+        for (const other of row) {
+            if (!other || other.type !== "p" || other.color === piece.color) continue
+            if (other.square === candidate.to) continue
+            const file = other.square.charCodeAt(0) - 97
+            const rank = Number(other.square[1])
+            if (Math.abs(file - fromFile) <= 1 && (rank - fromRank) * direction > 0) return false
+        }
+    }
+
+    return true
+}
+
+function openingChoices(position: Chess, bot: BotPersona) {
+    const plan = bot.openingPlan
+    if (!plan) return null
+
+    const history = position.history()
+    if (position.turn() === "w" && history.length === 0) return plan.white ?? null
+    if (position.turn() === "b" && history.length === 1 && plan.black) {
+        return plan.black[history[0]] ?? plan.black.default ?? null
+    }
+
+    return null
+}
+
+function historyCopy(position: Chess) {
+    if (position.history().length < 4) return null
+    try {
+        const copy = new Chess()
+        copy.loadPgn(position.pgn())
+        return copy
+    } catch {
+        return null
+    }
+}
+
+// A move that makes threefold repetition, the fifty-move rule or insufficient
+// material ends the game as a draw. Treat it as a draw, not as the engine score.
+function moveDrawsByRule(base: Chess | null, candidate: DiagnosticCandidate) {
+    if (!base) return false
+
+    let moved = false
+    try {
+        const result = base.move({ from: candidate.from, to: candidate.to, promotion: candidate.promotion })
+        if (!result) return false
+        moved = true
+        if (base.isCheckmate()) return false
+        return base.isThreefoldRepetition() || base.isDrawByFiftyMoves() || base.isInsufficientMaterial()
+    } catch {
+        return false
+    } finally {
+        if (moved) base.undo()
+    }
 }
 
 export function chooseBotMove(
@@ -643,28 +836,66 @@ export function chooseBotMove(
     random: () => number = Math.random,
 ): BotMove | null {
     const profile = botSearchProfile(bot)
-    const legalCount = position.moves().length
-    if (!legalCount) return null
+    const legalMoves = position.moves({ verbose: true })
+    if (!legalMoves.length) return null
+
+    const opening = openingChoices(position, bot)
+    if (opening?.length) {
+        const preferred = candidates.filter(candidate => opening.includes(candidate.san))
+        if (preferred.length === 1) return candidateMove(preferred[0])
+        if (preferred.length > 1) candidates = preferred
+    }
+
+    if (bot.huntsHighlights && candidates.length) {
+        const highlight = findHighlightMove(position, candidates, legalMoves)
+        if (highlight) return candidateMove(highlight)
+    }
 
     if (random() < profile.randomMoveChance) {
-        return pickRandomLegal(position, random)
+        return pickRandomLegal(legalMoves, random)
     }
 
     if (!candidates.length) {
-        return pickRandomLegal(position, random)
+        return pickRandomLegal(legalMoves, random)
     }
 
     if (candidates.length === 1) {
         return candidateMove(candidates[0])
     }
 
-    const bestChance = Math.max(...candidates.map(candidate => clamp(candidate.winChance, 0, 1)))
-    const temperature = Math.max(0.015, profile.temperature)
+    const base = historyCopy(position)
+    const endgame = nonPawnMaterial(position) <= 13
+    const evaluated = candidates.map(candidate => {
+        const draws = moveDrawsByRule(base, candidate)
+        const isWinningMate = !draws && candidate.score.kind === "mate" && candidate.score.value > 0
+        return {
+            candidate,
+            draws,
+            isWinningMate,
+            chance: draws ? 0.5 : clamp(candidate.winChance, 0, 1),
+            strength: draws ? 0 : moveStrength(candidate),
+            features: moveFeatures(position, candidate),
+        }
+    })
 
-    const costs = candidates.map(candidate => {
-        const chance = clamp(candidate.winChance, 0, 1)
-        const loss = Math.max(0, bestChance - chance)
-        const features = moveFeatures(position, candidate)
+    // A forced mate is always the goal. Play the fastest mate.
+    const mating = evaluated.filter(item => item.isWinningMate)
+    if (mating.length) {
+        const fastest = Math.min(...mating.map(item => item.candidate.score.value))
+        const best = mating.find(item => item.candidate.score.value === fastest)
+        if (best) return candidateMove(best.candidate)
+    }
+
+    const bestChance = Math.max(...evaluated.map(item => item.chance))
+    const bestStrength = Math.max(...evaluated.map(item => item.strength))
+    const clearlyWinning = bestChance >= 0.88 || bestStrength >= 5
+    const temperature = Math.max(0.01, profile.temperature)
+
+    const costs = evaluated.map(item => {
+        const { candidate, chance, strength, features } = item
+        const chanceLoss = Math.max(0, bestChance - chance)
+        const evalLoss = Math.max(0, bestStrength - strength)
+        const loss = chanceLoss + evalLoss * 0.05
 
         let styleScore = 0
         for (const key of Object.keys(bot.style) as (keyof BotStyle)[]) {
@@ -673,10 +904,14 @@ export function chooseBotMove(
 
         let bonus = styleScore * temperature
         // Style only matters between reasonable moves. A move that gives away
-        // a lot of win chance, or a clearly losing position, gets little or no
-        // style bonus. The clamp keeps one strong feature from taking over.
+        // a win chance or material, or a clearly losing position, gets little
+        // or no style bonus. The clamp keeps one strong feature from taking over.
+        if (clearlyWinning) bonus *= 0.25
         if (loss > 0.12) bonus *= 0.3
         if (chance < 0.3) bonus *= 0.2
+        if (endgame && clearlyWinning && movesPassedPawn(position, candidate)) {
+            bonus += 0.5 * temperature
+        }
         bonus = clamp(bonus, -2 * temperature, 3 * temperature)
 
         return loss - bonus
@@ -685,12 +920,12 @@ export function chooseBotMove(
     const minCost = Math.min(...costs)
     const weights = costs.map(cost => Math.exp(-(cost - minCost) / temperature))
     const total = weights.reduce((sum, weight) => sum + weight, 0)
-    if (!Number.isFinite(total) || total <= 0) return candidateMove(candidates[0])
+    if (!Number.isFinite(total) || total <= 0) return candidateMove(evaluated[0].candidate)
 
     let pick = clamp(random(), 0, 0.999999) * total
-    for (let i = 0; i < candidates.length; i++) {
+    for (let i = 0; i < evaluated.length; i++) {
         pick -= weights[i]
-        if (pick < 0) return candidateMove(candidates[i])
+        if (pick < 0) return candidateMove(evaluated[i].candidate)
     }
-    return candidateMove(candidates[candidates.length - 1])
+    return candidateMove(evaluated[evaluated.length - 1].candidate)
 }
