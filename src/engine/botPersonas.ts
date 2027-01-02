@@ -931,3 +931,33 @@ export function chooseBotMove(
     }
     return candidateMove(evaluated[evaluated.length - 1].candidate)
 }
+
+// ---------------------------------------------------------------------------
+// Resignation and draw agreement
+// ---------------------------------------------------------------------------
+
+// Bots do not fight on in hopeless positions and do not grind out long, even
+// games forever. Both decisions use the engine win chance of the side to move,
+// so they match the position on the board.
+export const RESIGN_WIN_CHANCE = 0.06
+export const RESIGN_MIN_PLIES = 20
+export const RESIGN_CHANCE = 0.03
+export const DRAW_AGREEMENT_MIN_PLIES = 80
+export const DRAW_AGREEMENT_MIN_CHANCE = 0.42
+export const DRAW_AGREEMENT_MAX_CHANCE = 0.58
+export const DRAW_AGREEMENT_CHANCE = 0.08
+
+// The losing side sometimes resigns once its best move leaves it with almost
+// no winning chances.
+export function shouldResign(winChance: number, plies: number, random: () => number = Math.random): boolean {
+    if (plies < RESIGN_MIN_PLIES) return false
+    return winChance <= RESIGN_WIN_CHANCE && random() < RESIGN_CHANCE
+}
+
+// In a long game that is still even, the side to move sometimes offers a draw
+// and the other side agrees.
+export function shouldAgreeDraw(winChance: number, plies: number, random: () => number = Math.random): boolean {
+    if (plies < DRAW_AGREEMENT_MIN_PLIES) return false
+    if (winChance < DRAW_AGREEMENT_MIN_CHANCE || winChance > DRAW_AGREEMENT_MAX_CHANCE) return false
+    return random() < DRAW_AGREEMENT_CHANCE
+}

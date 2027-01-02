@@ -4,7 +4,7 @@ import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import { Chess } from "chess.js"
 import type { PieceSymbol } from "chess.js"
-import { BOTS, botSearchProfile, chooseBotMove } from "@/engine/botPersonas"
+import { BOTS, botSearchProfile, chooseBotMove, shouldAgreeDraw, shouldResign } from "@/engine/botPersonas"
 import type { BotMove, BotPersona } from "@/engine/botPersonas"
 import { diagnosticResultFromLines } from "@/engine/diagnosticBot"
 import { hasInsufficientMatingMaterial, isInsufficientMaterialDraw } from "@/engine/drawRules"
@@ -309,6 +309,19 @@ async function playGame(input: PlayGameInput): Promise<ArenaGame> {
         const bot = side === "w" ? whiteBot : blackBot
         const profile = botSearchProfile(bot)
         const search = await engine.search(chess.fen(), { nodes: profile.nodes, multipv: profile.multipv })
+        const best = search.best
+        if (best && shouldResign(best.winChance, moves.length, rng)) {
+            endMs = t
+            result = side === "w" ? "0-1" : "1-0"
+            reason = "resignation"
+            break
+        }
+        if (best && shouldAgreeDraw(best.winChance, moves.length, rng)) {
+            endMs = t
+            result = "1/2-1/2"
+            reason = "agreement"
+            break
+        }
         const chosen = chooseBotMove(chess, search.candidates, bot, rng)
         let moved = tryMove(chess, chosen)
 
