@@ -5,6 +5,7 @@ import { Chess, WHITE } from "chess.js"
 import { AnalyzeContext } from "@/context/analyze"
 import { RATING_META } from "@/engine/ratings"
 import { buildSandboxPgn } from "@/engine/gameReview"
+import { isInsufficientMaterialDraw } from "@/engine/drawRules"
 import RatingSVG from "@/components/svg/rating"
 
 function plyLabel(ply: number) {
@@ -67,7 +68,7 @@ export default function SandboxPanel() {
 
     const turn = chess?.turn() ?? WHITE
     const sideName = players[turn === WHITE ? 0 : 1]?.name ?? "Side to move"
-    const canSuggest = Boolean(chess) && !chess?.isGameOver()
+    const canSuggest = chess !== null && !chess.isGameOver() && !isInsufficientMaterialDraw(chess)
 
     function resetAttempt() {
         setAnimation(false)

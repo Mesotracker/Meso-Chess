@@ -4,6 +4,7 @@ import type { DiagnosticCandidate } from "./diagnosticBot"
 import { EXCELLENT_MAX_LOSS, INACCURACY_MAX_LOSS } from "./expectedPoints"
 import { getMoveThreatKinds, isRetreat, isSacrifice } from "./stockfish"
 import { PIECE_VALUES } from "./tactics"
+import { isInsufficientMaterialDraw } from "./drawRules"
 
 // ---------------------------------------------------------------------------
 // Types
@@ -822,7 +823,7 @@ function moveDrawsByRule(base: Chess | null, candidate: DiagnosticCandidate) {
         if (!result) return false
         moved = true
         if (base.isCheckmate()) return false
-        return base.isThreefoldRepetition() || base.isDrawByFiftyMoves() || base.isInsufficientMaterial()
+        return base.isThreefoldRepetition() || base.isDrawByFiftyMoves() || isInsufficientMaterialDraw(base)
     } catch {
         return false
     } finally {

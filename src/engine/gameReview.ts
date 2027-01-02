@@ -4,6 +4,7 @@ import { groupAccuracy, evalToWhiteWinProbability, getAccuracyModel, MIN_RATED_M
 import { getRatingLabel } from "./ratings"
 import type { move, result } from "./stockfish"
 import type { moveRating } from "./ratings"
+import { isInsufficientMaterialDraw } from "./drawRules"
 
 export interface ReviewPlayer {
     name: string,
@@ -59,7 +60,7 @@ export interface ReviewFactsInput {
     openingName?: string | null,
 }
 
-export const GAME_REVIEW_VERSION = 10
+export const GAME_REVIEW_VERSION = 11
 export const RECENT_REVIEWS_EVENT = "meso:recent-reviews"
 export const REVIEW_DEPTHS = [
     { label: "Quick", depth: 12 },
@@ -508,7 +509,7 @@ export function buildSandboxPgn({ sourceFormat, sourcePgn, baseMoves, baseIndex,
         try {
             const finalPosition = new Chess(lastFen)
             if (finalPosition.isCheckmate()) sandboxResult = finalPosition.turn() === "w" ? "0-1" : "1-0"
-            else if (finalPosition.isDraw()) sandboxResult = "1/2-1/2"
+            else if (finalPosition.isDraw() || isInsufficientMaterialDraw(finalPosition)) sandboxResult = "1/2-1/2"
         } catch {
             sandboxResult = "*"
         }

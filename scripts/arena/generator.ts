@@ -7,6 +7,7 @@ import type { PieceSymbol } from "chess.js"
 import { BOTS, botSearchProfile, chooseBotMove } from "@/engine/botPersonas"
 import type { BotMove, BotPersona } from "@/engine/botPersonas"
 import { diagnosticResultFromLines } from "@/engine/diagnosticBot"
+import { hasInsufficientMatingMaterial, isInsufficientMaterialDraw } from "@/engine/drawRules"
 import type { DiagnosticLine, DiagnosticSearchResult } from "@/engine/diagnosticBot"
 import { fideKFactor } from "@/engine/fideElo"
 import { expectedScoreFor } from "@/engine/ratingStats"
@@ -278,8 +279,14 @@ async function playGame(input: PlayGameInput): Promise<ArenaGame> {
                 endMs = t
                 if (side === "w") whiteMs = 0
                 else blackMs = 0
-                result = side === "w" ? "0-1" : "1-0"
-                reason = "timeout"
+                const winner = side === "w" ? "b" : "w"
+                if (hasInsufficientMatingMaterial(chess, winner)) {
+                    result = "1/2-1/2"
+                    reason = "insufficient material"
+                } else {
+                    result = side === "w" ? "0-1" : "1-0"
+                    reason = "timeout"
+                }
             }
             break
         }
@@ -332,7 +339,7 @@ async function playGame(input: PlayGameInput): Promise<ArenaGame> {
         else blackMs += ARENA_INCREMENT_MS
         moves.push({ san: moved.san, t, whiteMs, blackMs })
 
-        if (chess.isGameOver()) {
+        if (chess.isGameOver() || isInsufficientMaterialDraw(chess)) {
             endMs = t
             if (chess.isCheckmate()) {
                 result = side === "w" ? "1-0" : "0-1"
@@ -340,7 +347,7 @@ async function playGame(input: PlayGameInput): Promise<ArenaGame> {
             } else if (chess.isStalemate()) {
                 result = "1/2-1/2"
                 reason = "stalemate"
-            } else if (chess.isInsufficientMaterial()) {
+            } else if (isInsufficientMaterialDraw(chess)) {
                 result = "1/2-1/2"
                 reason = "insufficient material"
             } else if (chess.isThreefoldRepetition()) {

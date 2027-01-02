@@ -4,6 +4,7 @@ import { getAllowedDiscoveredAttacks, getAllowedForks, getEnPrisePieces, getTact
 import type { DiscoveredAttack, HangingMajor, TacticalMotifs, Target } from "./tactics";
 import type { moveRating } from "./ratings";
 import { boardAt, countLegalMoves, hasMateInOne, legalMoves } from "./fastBoard";
+import { isInsufficientMaterialDraw } from "./drawRules";
 import { EXCELLENT_MAX_LOSS, INACCURACY_MAX_LOSS, MISTAKE_MAX_LOSS, ratingForLoss, winChance } from "./expectedPoints";
 import { getAproxMemory, wasmSupported, wasmThreadsSupported } from "./wasmChecks";
 import { cacheGet, cacheGetMany, cacheSet, cacheSetMany } from "./cache";
@@ -1242,7 +1243,7 @@ export async function parseMove(stockfish: Worker, depth: number, move: Move, ch
     if (signal.aborted) handleAbort()
 
     const board = new Chess(move.after)
-    const terminal = board.isGameOver()
+    const terminal = board.isGameOver() || isInsufficientMaterialDraw(board)
     let search: CachedSearch | null = null
 
     if (!terminal) {
@@ -1633,7 +1634,7 @@ export async function parsePGNWithPool(workers: Worker[], rawPgn: string, depth:
         const entry = history[i]
         // Only the final position can be game over, so check it once per game
         // instead of building a board for every move.
-        const terminal = i === history.length - 1 && chess.isGameOver()
+        const terminal = i === history.length - 1 && (chess.isGameOver() || isInsufficientMaterialDraw(chess))
         // Book moves still get a light search for the evaluation graph and the
         // best-move arrow, but they no longer cost a full search.
         const book = !terminal && isBookMove(entry.before, entry.after, openings)

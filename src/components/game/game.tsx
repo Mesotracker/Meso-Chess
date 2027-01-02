@@ -19,6 +19,7 @@ import GameButtons from "../menu/analysis/gameButtons"
 import { fetchReportOpenings } from "@/engine/playerReport"
 import { findOpening, getOpeningBookIndex } from "@/engine/openings"
 import { getCachedGameReview, rememberRecentReview, saveGameReview } from "@/engine/gameReview"
+import { isInsufficientMaterialDraw } from "@/engine/drawRules"
 
 // const NOT_SUPPORTED_WASM_THREADS_WARNING = ['WebAssembly threads not supported', 'The app may run slower. Try updating your browser for better performance.']
 const NOT_SUPPORTED_WASM_WARNING = ['WebAssembly not supported', 'The app may run very slow. Try updating your browser for better performance.']
@@ -71,7 +72,7 @@ function getCustomResult(move?: move): result {
     const color = move.color
 
     if (chess.isCheckmate()) return color === WHITE ? "0-1" : "1-0"
-    if (chess.isDraw()) return "1/2-1/2"
+    if (chess.isDraw() || isInsufficientMaterialDraw(chess)) return "1/2-1/2"
     return ""
 }
 
@@ -832,7 +833,7 @@ export default function Game() {
         } catch {
             return
         }
-        if (chess.isGameOver()) return
+        if (chess.isGameOver() || isInsufficientMaterialDraw(chess)) return
 
         const stockfish = engineWorkerRef.current ?? await waitForEngine()
         if (!stockfish) return

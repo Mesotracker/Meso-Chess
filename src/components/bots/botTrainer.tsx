@@ -21,6 +21,7 @@ import {
 import type { BotMoveEntry, BotPersona } from "@/engine/botPersonas"
 import { queueGameReview } from "@/engine/gameReview"
 import { invertColor } from "@/engine/stockfish"
+import { isInsufficientMaterialDraw } from "@/engine/drawRules"
 
 type GamePhase = "idle" | "starting" | "player" | "bot" | "finished"
 type ResultHeader = "1-0" | "0-1" | "1/2-1/2"
@@ -182,7 +183,7 @@ export default function BotTrainer() {
         entriesRef.current.push({ san: moved.san, mover: botColor, isPlayer: false })
         publishMoves()
 
-        if (chess.isGameOver()) {
+        if (chess.isGameOver() || isInsufficientMaterialDraw(chess)) {
             finishGame(session, outcomeForGame(chess, playerColorRef.current))
             return
         }
@@ -258,7 +259,7 @@ export default function BotTrainer() {
             entriesRef.current.push({ san: moved.san, mover: color, isPlayer: true })
             publishMoves()
 
-            if (chess.isGameOver()) {
+            if (chess.isGameOver() || isInsufficientMaterialDraw(chess)) {
                 finishGame(session, outcomeForGame(chess, color))
                 return
             }

@@ -34,6 +34,7 @@ import { MIN_RATED_MOVES, typicalAccuracyFor } from "@/engine/accuracy"
 import { queueGameReview } from "@/engine/gameReview"
 import { RATING_META, getRatingLabel } from "@/engine/ratings"
 import { invertColor } from "@/engine/stockfish"
+import { isInsufficientMaterialDraw } from "@/engine/drawRules"
 
 type GamePhase = "idle" | "starting" | "player" | "bot" | "finished"
 
@@ -129,7 +130,7 @@ export default function DiagnosticTrainer() {
 
     async function searchPlayerTurn(engine: DiagnosticEngine): Promise<PreEval | null> {
         const chess = chessRef.current
-        if (chess.isGameOver()) return null
+        if (chess.isGameOver() || isInsufficientMaterialDraw(chess)) return null
 
         const fenBefore = chess.fen()
         const legalMoveCount = chess.moves().length
@@ -260,7 +261,7 @@ export default function DiagnosticTrainer() {
         setFen(fenAfter)
         setLastMove({ from: moved.from as Square, to: moved.to as Square })
 
-        if (chess.isGameOver()) {
+        if (chess.isGameOver() || isInsufficientMaterialDraw(chess)) {
             const botWon = chess.isCheckmate()
             const entry: DiagnosticMoveEntry = {
                 ply: botPly,
@@ -372,7 +373,7 @@ export default function DiagnosticTrainer() {
             const ply = entriesRef.current.length
             const moveNumber = Math.ceil(ply / 2)
 
-            if (chess.isGameOver()) {
+            if (chess.isGameOver() || isInsufficientMaterialDraw(chess)) {
                 const checkmate = chess.isCheckmate()
                 const winAfter = checkmate ? 1 : 0.5
                 const pointsLost = Math.max(0, winBefore - winAfter)

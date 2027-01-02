@@ -814,7 +814,7 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
-export const REPORT_ANALYSIS_VERSION = 19
+export const REPORT_ANALYSIS_VERSION = 20
 
 // How much to trust one game's accuracy. Short games and light scans are
 // noisy, and a move that was checked again with a larger search is a stronger

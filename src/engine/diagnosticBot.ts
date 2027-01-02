@@ -5,6 +5,7 @@ import { ratingForLoss, winChance } from "./expectedPoints"
 import { getRatingLabel } from "./ratings"
 import type { moveRating } from "./ratings"
 import { createEngineWorker, getEngineSettings, invertColor, prepareStockfish } from "./stockfish"
+import { isInsufficientMaterialDraw } from "./drawRules"
 
 // ---------------------------------------------------------------------------
 // Engine
@@ -688,7 +689,7 @@ export function outcomeFromChess(chess: Chess, playerColor: Color): DiagnosticOu
             : { result: "loss", reason: "the bot checkmated you" }
     }
     if (chess.isStalemate()) return { result: "draw", reason: "stalemate" }
-    if (chess.isInsufficientMaterial()) return { result: "draw", reason: "insufficient material" }
+    if (isInsufficientMaterialDraw(chess)) return { result: "draw", reason: "insufficient material" }
     if (chess.isThreefoldRepetition()) return { result: "draw", reason: "threefold repetition" }
     if (chess.isDrawByFiftyMoves()) return { result: "draw", reason: "the fifty-move rule" }
     if (chess.isDraw()) return { result: "draw", reason: "the game is drawn" }
