@@ -35,7 +35,7 @@ export interface DiagnosticSearchResult {
     sideToMove: Color,
 }
 
-interface ParsedLine {
+export interface DiagnosticLine {
     score: EngineScore,
     pv: string[],
 }
@@ -95,6 +95,36 @@ function parseUci(uci: string) {
         from: uci.slice(0, 2) as Square,
         to: uci.slice(2, 4) as Square,
         promotion: uci.length > 4 ? uci[4] as PieceSymbol : undefined,
+    }
+}
+
+// Turns the engine's MultiPV lines into the candidate list used by the bot.
+// The browser engine and the tournament generator share this parser.
+export function diagnosticResultFromLines(fen: string, lines: Map<number, DiagnosticLine>, bestUci: string | null): DiagnosticSearchResult {
+    const chess = new Chess(fen)
+    const sideToMove = chess.turn()
+    const candidates: DiagnosticCandidate[] = []
+    const seen = new Set<string>()
+    const ordered = Array.from(lines.entries()).sort((a, b) => a[0] - b[0])
+
+    for (const [, line] of ordered) {
+        const uci = line.pv[0]
+        if (!uci || seen.has(uci)) continue
+        const candidate = candidateFromUci(chess, uci, line.score)
+        if (!candidate) continue
+        seen.add(uci)
+        candidates.push(candidate)
+    }
+
+    if (!candidates.length && bestUci && bestUci !== "(none)") {
+        const fallback = candidateFromUci(chess, bestUci, { kind: "cp", value: 0 })
+        if (fallback) candidates.push(fallback)
+    }
+
+    return {
+        candidates,
+        best: candidates[0] ?? null,
+        sideToMove,
     }
 }
 
@@ -206,7 +236,7 @@ export class DiagnosticEngine {
 
             const multipv = Math.round(clamp(options.multipv ?? 1, 1, 8))
             const nodes = Math.max(1000, Math.round(options.nodes))
-            const lines = new Map<number, ParsedLine>()
+            const lines = new Map<number, DiagnosticLine>()
             let done = false
 
             const detach = () => {
@@ -233,30 +263,7 @@ export class DiagnosticEngine {
                 if (done) return
                 done = true
                 detach()
-
-                const candidates: DiagnosticCandidate[] = []
-                const seen = new Set<string>()
-                const ordered = Array.from(lines.entries()).sort((a, b) => a[0] - b[0])
-
-                for (const [, line] of ordered) {
-                    const uci = line.pv[0]
-                    if (!uci || seen.has(uci)) continue
-                    const candidate = candidateFromUci(chess, uci, line.score)
-                    if (!candidate) continue
-                    seen.add(uci)
-                    candidates.push(candidate)
-                }
-
-                if (!candidates.length && bestUci && bestUci !== "(none)") {
-                    const fallback = candidateFromUci(chess, bestUci, { kind: "cp", value: 0 })
-                    if (fallback) candidates.push(fallback)
-                }
-
-                resolve({
-                    candidates,
-                    best: candidates[0] ?? null,
-                    sideToMove,
-                })
+                resolve(diagnosticResultFromLines(fen, lines, bestUci))
             }
 
             const onMessage = (event: MessageEvent) => {

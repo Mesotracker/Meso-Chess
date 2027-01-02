@@ -1,0 +1,83 @@
+name: Bot arena
+
+on:
+  schedule:
+    # Generate the next hourly tournament ahead of time. Extra runs are cheap
+    # when the next slot already exists.
+    - cron: "5,25,45 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/bot-arena.yml"
+      - "scripts/arena/**"
+      - "src/engine/arenaCore.ts"
+      - "src/engine/arenaTypes.ts"
+      - "src/engine/botPersonas.ts"
+      - "src/engine/diagnosticBot.ts"
+      - "src/engine/fideElo.ts"
+      - "src/engine/ratingStats.ts"
+      - "public/engine/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot-arena
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate the next tournament
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Use HTTPS for GitHub dependencies
+        run: git config --global url."https://github.com/".insteadOf ssh://git@github.com/
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Load the previous arena data
+        run: |
+          mkdir -p /tmp/arena-prev /tmp/arena-data
+          if git fetch origin arena-data:refs/remotes/origin/arena-data --depth=1 2>/dev/null; then
+            git ls-tree -r --name-only origin/arena-data | while read -r file; do
+              mkdir -p "/tmp/arena-prev/$(dirname "$file")"
+              git show "origin/arena-data:$file" > "/tmp/arena-prev/$file"
+            done
+          fi
+
+      - name: Generate the next tournament
+        run: node scripts/arena/run.mjs --prev /tmp/arena-prev --out /tmp/arena-data
+
+      - name: Publish the arena data branch
+        run: |
+          if [ ! -f /tmp/arena-data/state.json ]; then
+            echo "The next tournament is already saved. Nothing to publish."
+            exit 0
+          fi
+
+          export GIT_AUTHOR_NAME="github-actions[bot]"
+          export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
+          export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          export GIT_INDEX_FILE=/tmp/arena-index
+          rm -f "$GIT_INDEX_FILE"
+
+          git --work-tree=/tmp/arena-data add -A
+          TREE=$(git write-tree)
+          COMMIT=$(git commit-tree "$TREE" -m "Update bot arena data")
+          git push --force origin "$COMMIT:refs/heads/arena-data"

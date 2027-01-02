@@ -1,4 +1,4 @@
-import { players } from "@/context/analyze";
+import type { players } from "@/context/analyze";
 import { Chess, Color, KING, Move, PieceSymbol, Square } from "chess.js";
 import { getAllowedDiscoveredAttacks, getAllowedForks, getEnPrisePieces, getTacticalMotifs, getWinningMajorCapture, PIECE_VALUES } from "./tactics";
 import type { DiscoveredAttack, HangingMajor, TacticalMotifs, Target } from "./tactics";

@@ -57,3 +57,5 @@ ssl/*
 
 # Distribution
 dist
+# Local bot arena preview data (the real data lives in the arena-data branch)
+/public/data/arena

@@ -15,6 +15,7 @@ import Lens from "../svg/lens"
 import BoardIcon from "../svg/boardIcon"
 import CompareTrend from "../svg/compareTrend"
 import Bot from "../svg/bot"
+import Trophy from "../svg/trophy"
 
 export const DONATE_URL = "https://www.paypal.com/donate/?hosted_button_id=S8SWJBNYZ2WFW"
 
@@ -124,6 +125,10 @@ export default function Nav() {
                     <Link draggable={false} prefetch={false} href="/bots" aria-label="Bots" title="Bots" onMouseEnter={() => setOpenedMenu(null)} className="group text-lg outline-none font-bold navTop:px-3 navTop:py-2 p-1.5 hover:bg-backgroundBoxHover hover:text-foregroundHighlighted transition-colors flex flex-row gap-2">
                         <Bot class="fill-foregroundGrey group-hover:fill-foregroundHighlighted transition-colors" size={30} />
                         <div className="h-fit w-fit reduceNav:block hidden">Bots</div>
+                    </Link>
+                    <Link draggable={false} prefetch={false} href="/arena" aria-label="Bot arena" title="Bot arena" onMouseEnter={() => setOpenedMenu(null)} className="group text-lg outline-none font-bold navTop:px-3 navTop:py-2 p-1.5 hover:bg-backgroundBoxHover hover:text-foregroundHighlighted transition-colors flex flex-row gap-2">
+                        <Trophy class="fill-foregroundGrey group-hover:fill-foregroundHighlighted transition-colors" size={30} />
+                        <div className="h-fit w-fit reduceNav:block hidden">Arena</div>
                     </Link>
                 </div>
                 <div className="flex navTop:flex-col flex-row text-sm font-bold navTop:w-full navTop:h-fit">
