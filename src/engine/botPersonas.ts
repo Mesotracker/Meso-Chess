@@ -276,7 +276,7 @@ export const BOTS: BotPersona[] = [
         id: "nelson",
         name: "Nelson",
         title: "Intermediate bot",
-        rating: 1300,
+        rating: 1200,
         tagline: "Queen hunter",
         description: "Brings the queen out early and hunts for checks, forks and Scholar's Mate ideas.",
         tags: ["Queen hunter", "Checks", "Traps"],
@@ -337,7 +337,7 @@ export const BOTS: BotPersona[] = [
         id: "ben-finegold",
         name: "Ben Finegold",
         title: "GM · chess coach",
-        rating: 2563,
+        rating: 2600,
         tagline: "Old-school and solid",
         description: "Develops quickly, keeps the king safe and punishes careless play.",
         tags: ["GM", "Solid", "King safety"],
@@ -429,8 +429,7 @@ export const BOTS: BotPersona[] = [
         description: "Precise preparation, clean development and very few errors.",
         tags: ["World Champion", "Accuracy", "Preparation"],
         style: FISCHER_STYLE,
-        temperatureScale: 0.55,
-        nodesScale: 1.12,
+        temperatureScale: 0.9,
     },
     {
         id: "mittens",
@@ -443,7 +442,6 @@ export const BOTS: BotPersona[] = [
         tags: ["Cat", "Positional", "Grinder"],
         style: { ...GRINDER, sacrifice: -0.3 },
         temperatureScale: 0.85,
-        nodesScale: 1.05,
         randomMoveChance: 0,
     },
     {
@@ -455,6 +453,7 @@ export const BOTS: BotPersona[] = [
         description: "Active pieces, quick tactics and small edges in dynamic positions.",
         tags: ["GM", "Tactical", "Fast"],
         style: { ...TACTICAL, check: 0.7, capture: 0.75, development: 0.35, sacrifice: 0.35 },
+        temperatureScale: 0.85,
     },
     {
         id: "kasparov",
@@ -465,7 +464,7 @@ export const BOTS: BotPersona[] = [
         description: "Presses every small edge and attacks with deep preparation.",
         tags: ["World Champion", "Aggressive", "Prepared"],
         style: { ...ATTACKER, check: 0.75, kingAttack: 0.85, sacrifice: 0.7, development: 0.3, center: 0.25 },
-        temperatureScale: 0.95,
+        temperatureScale: 0.85,
     },
     {
         id: "magnus-carlsen",
@@ -552,7 +551,9 @@ function baseProfile(rating: number) {
 
 export function botSearchProfile(bot: BotPersona): BotSearchProfile {
     const base = baseProfile(bot.rating)
-    const temperature = Math.max(0.02, base.temperature * (bot.temperatureScale ?? 1))
+    // Keep a small floor so the top bots still use their own temperature scale
+    // to set their search noise.
+    const temperature = Math.max(0.004, base.temperature * (bot.temperatureScale ?? 1))
     const nodes = clamp(Math.round((base.nodes * (bot.nodesScale ?? 1)) / 500) * 500, 1000, 120000)
     const randomMoveChance = clamp(bot.randomMoveChance ?? base.random, 0, 0.85)
     const multipv = bot.rating >= 2600 ? 8 : bot.rating >= 2000 ? 7 : bot.rating >= 1300 ? 6 : 5

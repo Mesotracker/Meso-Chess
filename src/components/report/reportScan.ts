@@ -1,10 +1,11 @@
 import {
-    analyzeReportGame,
+    analyzeReportGameCached,
     createReportEngine,
     fetchRecentRatedReportGames,
     fetchReportGames,
     fetchReportOpenings,
     fetchReportPriorRatedGames,
+    getCachedReportGames,
     reportTerminationForPlayer,
     REPORT_RANGES,
     ReportError,
@@ -20,7 +21,6 @@ import {
     reportBookNodeBudgetForDepth,
     reportNodeBudgetForDepth,
     reportVerifyNodeBudgetForDepth,
-    SearchCacheMissError,
 } from "@/engine/stockfish"
 import type { ReviewWorkerPool } from "@/engine/stockfish"
 
@@ -215,6 +215,7 @@ export async function scanReportGames(
                 throw new ReportError("Report cancelled.")
             }
 
+            openings = await fetchReportOpenings(signal)
             // Engine start is not part of the game analysis pace.
             resetEtaClock()
             callbacks.onStage?.("analyzing")
@@ -362,50 +363,25 @@ export async function scanReportGames(
         resetEtaClock()
         startEtaClock()
 
-        const book = await fetchReportOpenings(signal)
-        if (signal.aborted) throw new ReportError("Report cancelled.")
-        openings = book
+        const savedGames = await getCachedReportGames(targets.map(game => game.url), depth, player)
 
         for (let i = 0; i < targets.length; i++) {
             if (signal.aborted) throw new ReportError("Report cancelled.")
 
             const game = targets[i]
-            const opponent = game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username
+            const cached = savedGames.get(game.url)
 
-            // Rebuild the game from saved engine searches without starting the
-            // engine. Move labels, ratings and skill stats use the current
-            // code, so rule updates show up without a full scan.
-            try {
-                const fromSaved = await analyzeReportGame(
-                    [],
-                    game,
-                    player,
-                    depth,
-                    book,
-                    signal,
-                    undefined,
-                    { ...scanOptions, cacheOnly: true }
-                )
-
-                analyzedByUrl.set(game.url, { ...fromSaved, termination: reportTerminationForPlayer(game, player) })
+            if (cached) {
+                // Older saved games predate the end reason. Add it from the
+                // archive record so no game needs a new engine scan.
+                analyzedByUrl.set(game.url, { ...cached, termination: reportTerminationForPlayer(game, player) })
                 cachedHits++
                 callbacks.onCachedCount?.(cachedHits)
                 reportProgress(((i + 1) / total) * 100, true)
                 continue
-            } catch (cacheError) {
-                if (signal.aborted) throw cacheError
-                if (!(cacheError instanceof SearchCacheMissError)) {
-                    if (reportUrls.has(game.url)) {
-                        skippedList.push({
-                            url: game.url,
-                            opponent,
-                            reason: skipReason(cacheError),
-                        })
-                    }
-                    continue
-                }
             }
 
+            const opponent = game.white.username.toLowerCase() === player.toLowerCase() ? game.black.username : game.white.username
             callbacks.onCurrentGame?.({
                 index: i + 1,
                 total,
@@ -419,16 +395,16 @@ export async function scanReportGames(
                 await ensureEngine()
 
                 const activeWorker = worker as Worker | null
-                const activeBook = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
+                const book = openings as Awaited<ReturnType<typeof fetchReportOpenings>> | null
                 const activePool = pool as ReviewWorkerPool | null
-                if (!activeWorker || !activeBook || !activePool) throw new EngineStartError("The analysis engine did not start. Reload the page and try again.")
+                if (!activeWorker || !book || !activePool) throw new EngineStartError("The analysis engine did not start. Reload the page and try again.")
 
-                const analyzed = await analyzeReportGame(
+                const result = await analyzeReportGameCached(
                     activePool.workers,
                     game,
                     player,
                     depth,
-                    activeBook,
+                    book,
                     signal,
                     gameProgress => {
                         reportProgress(((i + Math.min(gameProgress, 100) / 100) / total) * 100)
@@ -436,7 +412,11 @@ export async function scanReportGames(
                     scanOptions
                 )
 
-                analyzedByUrl.set(game.url, { ...analyzed, termination: reportTerminationForPlayer(game, player) })
+                analyzedByUrl.set(game.url, { ...result.game, termination: reportTerminationForPlayer(game, player) })
+                if (result.cached) {
+                    cachedHits++
+                    callbacks.onCachedCount?.(cachedHits)
+                }
             } catch (gameError) {
                 if (signal.aborted) throw gameError
                 // An engine that cannot start stops the whole scan. Skipping

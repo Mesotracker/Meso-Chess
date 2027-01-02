@@ -665,7 +665,7 @@ export default function DiagnosticTrainer() {
                             <Metric
                                 label="Your level"
                                 value={phase === "idle" ? "—" : liveStats.playerRating}
-                                detail={liveStats.ratedMoves >= MIN_RATED_MOVES ? `From ${liveStats.ratedMoves} rated moves in this game` : "Starts at 1000. Updates after 3 rated moves."}
+                                detail={liveStats.ratedMoves >= MIN_RATED_MOVES ? `From ${liveStats.ratedMoves} rated moves in this game` : "Starts at 1000. Updates after 3 rated moves, slowly at first."}
                             />
                             <Metric
                                 label="Bot strength"

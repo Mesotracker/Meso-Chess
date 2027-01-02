@@ -83,7 +83,7 @@ export default function DiagnosticReportView(props: { report: DiagnosticReport }
                     <Metric
                         label="Estimated rating"
                         value={report.gameRating === null ? "—" : report.gameRating}
-                        detail="Accuracy-based estimate; starts near 1000 and firms up with more moves"
+                        detail="Accuracy-based estimate; starts near 1000 and firms up slowly with more moves"
                     />
                     <Metric
                         label="Level"

@@ -44,7 +44,10 @@ export const DIAGNOSTIC_INITIAL_RATING = 1000
 export const DIAGNOSTIC_MIN_RATING = 400
 export const DIAGNOSTIC_MAX_RATING = 2400
 export const DIAGNOSTIC_ANALYSIS_NODES = 60_000
-const DIAGNOSTIC_PRIOR_WEIGHT = 4
+const DIAGNOSTIC_PRIOR_WEIGHT = 16
+const DIAGNOSTIC_MAX_RATING_WEIGHT = 36
+const DIAGNOSTIC_MAX_TEMPERATURE = 0.42
+const DIAGNOSTIC_MIN_TEMPERATURE = 0.015
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), max)
@@ -311,19 +314,23 @@ export function diagnosticProfileForRating(rating: number): DiagnosticBotProfile
     const rounded = Math.round(safe / 25) * 25
     const t = (rounded - DIAGNOSTIC_MIN_RATING) / (DIAGNOSTIC_MAX_RATING - DIAGNOSTIC_MIN_RATING)
 
+    // Stronger settings lower the temperature sharply, so high estimated levels
+    // defend well and do not give games away. Weaker settings stay noisy.
     return {
         rating: rounded,
         nodes: Math.round(8000 + t * 72000),
         multipv: Math.max(5, Math.min(8, Math.round(5 + t * 3))),
-        temperature: 0.42 - t * 0.34,
+        temperature: DIAGNOSTIC_MIN_TEMPERATURE + (DIAGNOSTIC_MAX_TEMPERATURE - DIAGNOSTIC_MIN_TEMPERATURE) * Math.pow(1 - t, 1.8),
     }
 }
 
 // The bot aims for a draw, not a win. Each candidate gets a cost from how far
-// its win chance is from 50%. A winning line costs a little more than a losing
-// line, so the bot gives an advantage back instead of trying to win. Stronger
-// settings lower the temperature and make the bot follow the drawing move more
-// closely. Weaker settings spread the choice across more candidates.
+// its win chance is from 50%. A losing line costs a little more than a winning
+// line at the same distance, so the bot does not choose a loss over an equal
+// win. It still gives an advantage back instead of trying to win, because a
+// move that keeps more than 50% also costs more. Stronger settings lower the
+// temperature and make the bot follow the drawing move more closely. Weaker
+// settings spread the choice across more candidates.
 export function chooseBotMove(candidates: DiagnosticCandidate[], rating: number, random: () => number = Math.random) {
     if (!candidates.length) return null
     if (candidates.length === 1) return candidates[0]
@@ -333,10 +340,10 @@ export function chooseBotMove(candidates: DiagnosticCandidate[], rating: number,
         const chance = clamp(candidate.winChance, 0, 1)
         const winning = Math.max(0, chance - 0.5)
         const losing = Math.max(0, 0.5 - chance)
-        return winning * 2.6 + losing * 2.0
+        return winning * 2.0 + losing * 2.2
     })
     const minCost = Math.min(...costs)
-    const temperature = Math.max(0.04, profile.temperature)
+    const temperature = Math.max(DIAGNOSTIC_MIN_TEMPERATURE, profile.temperature)
     const weights = costs.map(cost => {
         const weight = Math.exp(-(cost - minCost) / temperature)
         return Number.isFinite(weight) ? weight : 0
@@ -454,8 +461,11 @@ export function countPlayerMoveRatings(entries: DiagnosticMoveEntry[], playerCol
 }
 
 // Accuracy on a few moves is noisy, so the estimate starts at 1000 and moves
-// toward the accuracy-based rating as more rated moves arrive. The final
-// report uses the same estimate, so the level and the matched bot strength agree.
+// slowly toward the accuracy-based rating as more rated moves arrive. A
+// stronger prior keeps a short hot streak from claiming a high rating, and the
+// weight stops growing after a while so one game does not become overconfident.
+// The final report uses the same estimate, so the level and the matched bot
+// strength agree.
 function estimateDiagnosticRating(model: ReturnType<typeof getAccuracyModel>, playerColor: Color): number | null {
     const ratedMoves = model.rated[playerColor]
     if (ratedMoves < MIN_RATED_MOVES) return null
@@ -464,7 +474,7 @@ function estimateDiagnosticRating(model: ReturnType<typeof getAccuracyModel>, pl
     const raw = accuracyToElo(model.total[playerColor], ratedMoves, events)
     if (!Number.isFinite(raw) || raw <= 0) return null
 
-    const weight = Math.min(ratedMoves, 20)
+    const weight = Math.min(ratedMoves, DIAGNOSTIC_MAX_RATING_WEIGHT)
     const blended = (DIAGNOSTIC_INITIAL_RATING * DIAGNOSTIC_PRIOR_WEIGHT + raw * weight) / (DIAGNOSTIC_PRIOR_WEIGHT + weight)
     return clamp(Math.round(blended / 25) * 25, DIAGNOSTIC_MIN_RATING, DIAGNOSTIC_MAX_RATING)
 }

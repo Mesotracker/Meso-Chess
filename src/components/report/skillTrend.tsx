@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { SkillPoint } from "@/engine/skillIndex"
-import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_MAX_PLAY_DAY_SWING, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import { formatReportDate } from "./format"
 import { buildSmoothSkillPath } from "./skillCurve"
 
@@ -136,7 +136,7 @@ export default function SkillTrend(props: { skill: { history: SkillPoint[] } }) 
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                One point for each day with a rated game. Each day uses the last {SKILL_WINDOW_DAYS} days for Elo, win rate with a bonus for the number of wins, and accuracy, and the last {SKILL_BONUS_WINDOW_DAYS} days for great moves and brilliants as rates per game. Fewer games on a day do not lower the score. Rest days have no point, and a smooth curve joins the play days.
+                One point for each day with a rated game. Each day uses the last {SKILL_WINDOW_DAYS} days for Elo, win rate with a bonus for the number of wins, and accuracy, and the last {SKILL_BONUS_WINDOW_DAYS} days for great moves and brilliants as rates per game. Fewer games on a day do not lower the score. The plotted index moves by at most {SKILL_MAX_PLAY_DAY_SWING} points from one play day to the next to prevent heavy swings. Rest days have no point, and a smooth curve joins the play days.
             </p>
             {hasTrend ? (
                 <>

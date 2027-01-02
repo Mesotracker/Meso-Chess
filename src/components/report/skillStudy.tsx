@@ -3,6 +3,7 @@ import {
     SKILL_BONUS_WINDOW_DAYS,
     SKILL_INDEX_FORMULA_TEXT,
     SKILL_LEVEL_BANDS,
+    SKILL_MAX_PLAY_DAY_SWING,
     SKILL_REFERENCE_GAMES,
     SKILL_WINDOW_DAYS,
     SKILL_WIN_VOLUME_WEIGHT,
@@ -32,7 +33,8 @@ export default function SkillStudy(props: { currentBandId?: string }) {
                 <li>Win rate, great moves and brilliants are scaled to a {SKILL_REFERENCE_GAMES}-game reference sample before the formula uses them. A rate per game means a day with few games can score as high as a busy day with the same quality, and the win volume bonus adds credit for each win on top.</li>
                 <li>Each day is recalculated: Elo, win rate and accuracy come from the last {SKILL_WINDOW_DAYS} days, and great move and brilliant rates come from the last {SKILL_BONUS_WINDOW_DAYS} days of rated games. Old games drop out, so the index does not compound.</li>
                 <li>The current index is the newest scored day in the last {SKILL_WINDOW_DAYS} days. A one-day report estimates the window from that day&apos;s games and the win/loss results of earlier games without analyzing them. Longer ranges and All time check the earlier games when the index needs them.</li>
-                <li>Smoothed rates keep a day with few games or no rare move from dropping to 0. The trend graph has one point for every day with rated games. Rest days have no point, so the graph joins play days with a smooth curve and never holds a flat line across a break.</li>
+                <li>Smoothed rates keep a day with few games or no rare move from dropping to 0. The trend graph has one point for every day with rated games. Rest days have no point, so the graph joins play days with a smooth curve.</li>
+                <li>To prevent heavy swings, the plotted index moves by at most {SKILL_MAX_PLAY_DAY_SWING} points from one play day to the next. Rest days keep the last plotted value.</li>
             </ul>
 
             <div className="grid grid-cols-1 gap-2">

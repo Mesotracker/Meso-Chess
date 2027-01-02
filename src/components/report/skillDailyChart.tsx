@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { SkillDailyPoint } from "@/engine/skillIndex"
-import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
+import { formatSkillAxis, formatSkillIndex, SKILL_BONUS_WINDOW_DAYS, SKILL_MAX_PLAY_DAY_SWING, SKILL_WINDOW_DAYS } from "@/engine/skillIndex"
 import { formatReportDay } from "./format"
 import { getSkillScale } from "./skillTrend"
 
@@ -86,7 +86,7 @@ export default function SkillDailyChart(props: { points: SkillDailyPoint[] }) {
                 <span className="text-xs text-foregroundGrey">{activeLabel}</span>
             </div>
             <p className="text-[11px] text-foregroundGrey leading-snug">
-                Shown for intervals of {points.length} days. Each point is the skill index for that day: Elo, wins and mean accuracy from the last {SKILL_WINDOW_DAYS} days; great moves and brilliants from the last {SKILL_BONUS_WINDOW_DAYS} days. Not cumulative. Dots mark days with games.
+                Shown for intervals of {points.length} days. Each point is the skill index for that day: Elo, wins and mean accuracy from the last {SKILL_WINDOW_DAYS} days; great moves and brilliants from the last {SKILL_BONUS_WINDOW_DAYS} days. Not cumulative. The plotted index moves by at most {SKILL_MAX_PLAY_DAY_SWING} points from one play day to the next, and rest days keep the last plotted value. Dots mark days with games.
             </p>
             {hasData ? (
                 <>

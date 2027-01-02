@@ -18,8 +18,10 @@
 // index is recalculated for every day, so old games drop out instead of
 // compounding. Every input counts directly in the formula. The score is not
 // held under an Elo cap, so the trend keeps moving on every day with a game.
-// The graph has one point for each day with a rated game. Rest days have no
-// point, so the curve joins the play days and never holds a flat line.
+// To prevent heavy swings, the plotted index can move by at most
+// SKILL_MAX_PLAY_DAY_SWING points from one play day to the next. Rest days
+// keep the last plotted value. The graph has one point for each day with a
+// rated game. Rest days have no point, so the curve joins the play days.
 
 export interface SkillLevelBand {
     id: string,
@@ -51,6 +53,8 @@ export const SKILL_LEVEL_BANDS: SkillLevelBand[] = [
 export const SKILL_DAILY_MIN_DAYS = 5
 export const SKILL_WINDOW_DAYS = 30
 export const SKILL_BONUS_WINDOW_DAYS = 3
+// Largest change in the plotted skill index from one play day to the next.
+export const SKILL_MAX_PLAY_DAY_SWING = 4
 
 // Wins, great moves and brilliants are rates per game. The formula multiplies
 // them by this reference sample so the index keeps the same 0-85 scale.
@@ -321,10 +325,19 @@ function pad2(value: number) {
     return `${value}`.padStart(2, "0")
 }
 
+// Pull a play-day index toward the last plotted index so one session cannot
+// move the graph by more than SKILL_MAX_PLAY_DAY_SWING points.
+function capSkillSwing(previous: number, next: number) {
+    return Math.min(previous + SKILL_MAX_PLAY_DAY_SWING, Math.max(previous - SKILL_MAX_PLAY_DAY_SWING, next))
+}
+
 // One point per calendar day from the first rated game to the last. Each point
 // is recalculated from the rated games in the rolling windows that end on that
 // day: Elo, win rate and accuracy from the last SKILL_WINDOW_DAYS days; great
-// moves and brilliants from the last SKILL_BONUS_WINDOW_DAYS days.
+// moves and brilliants from the last SKILL_BONUS_WINDOW_DAYS days. Raw inputs
+// stay unchanged. On a play day the plotted index can move by at most
+// SKILL_MAX_PLAY_DAY_SWING points from the last plotted index. Rest days keep
+// the last plotted index.
 export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     const rated = ratedSkillGames(games)
     if (!rated.length) return []
@@ -338,6 +351,7 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
     let addIndex = 0
     let removeIndex = 0
     let bonusRemoveIndex = 0
+    let lastPlottedIndex: number | null = null
 
     for (const date = new Date(start); date.getTime() <= end; date.setDate(date.getDate() + 1)) {
         const dayStart = date.getTime()
@@ -369,7 +383,14 @@ export function buildSkillDailyHistory(games: SkillGameInput[]): SkillPoint[] {
         }
 
         const inputs = skillInputs(state)
-        const index = computeSkillIndex(inputs)
+        const rawIndex = computeSkillIndex(inputs)
+        let index = rawIndex
+        if (gamesThatDay > 0) {
+            index = lastPlottedIndex === null ? rawIndex : capSkillSwing(lastPlottedIndex, rawIndex)
+            lastPlottedIndex = index
+        } else if (lastPlottedIndex !== null) {
+            index = lastPlottedIndex
+        }
 
         points.push({
             dayKey: `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`,
@@ -397,7 +418,7 @@ function scoredSkillPoints(points: SkillPoint[]) {
 }
 
 // Every day with at least one rated game. Rest days get no point, so the graph
-// spans them on the time axis instead of holding a flat line.
+// spans them on the time axis.
 function activeSkillPoints(points: SkillPoint[]) {
     return points.filter(point => point.gamesThatDay > 0)
 }

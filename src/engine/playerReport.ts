@@ -2,7 +2,7 @@ import { accuracyToElo, accuracyToPhaseElo, groupAccuracy, getAccuracyModel, MIN
 import type { accuracyStateSummary } from "./accuracy"
 import { buildEstimatedSkillSummary, buildSkillSummary } from "./skillIndex"
 import type { ReportSkillSummary, SkillLookbackGame } from "./skillIndex"
-import { cacheGet, cacheSet } from "./cache"
+import { cacheGet, cacheGetMany, cacheSet } from "./cache"
 import { findOpeningInPositions, getOpeningBookIndex } from "./openings"
 import { expectedScoreFor, performanceRatingFromScore, standardDeviation } from "./ratingStats"
 import { winChance } from "./expectedPoints"
@@ -814,6 +814,8 @@ function countMoveRatings(moves: move[], color: "w" | "b") {
     return counts
 }
 
+export const REPORT_ANALYSIS_VERSION = 19
+
 // How much to trust one game's accuracy. Short games and light scans are
 // noisy, and a move that was checked again with a larger search is a stronger
 // fact. The points give low, medium or high confidence.
@@ -827,6 +829,37 @@ export function accuracyConfidence(ratedMoves: number, depth: number, verifiedMo
     const score = movePoints + depthPoints + verifyPoints
 
     return score >= 5 ? "high" : score >= 3 ? "medium" : "low"
+}
+
+// Saved analysis is from one player's point of view, so the key includes the
+// player. Two players who played each other must not share one saved result,
+// or the second player sees the game from the first player's side.
+function reportGameCacheKey(url: string, depth: number, username: string) {
+    const player = username.trim().toLowerCase()
+    return `report-game:v${REPORT_ANALYSIS_VERSION}:${depth}:${player}:${url}`
+}
+
+export async function getCachedReportGame(url: string, depth: number, username: string): Promise<ReportGame | null> {
+    const cached = await cacheGet<ReportGame>(reportGameCacheKey(url, depth, username))
+    return cached && isSavedGameFor(cached, url, username) ? cached : null
+}
+
+function isSavedGameFor(cached: ReportGame, url: string, username: string) {
+    return cached.url === url && cached.opponent.trim().toLowerCase() !== username.trim().toLowerCase()
+}
+
+// Saved analysis for a whole scan in one read, keyed by game URL. Reading the
+// games one by one costs a database round trip each.
+export async function getCachedReportGames(urls: string[], depth: number, username: string): Promise<Map<string, ReportGame>> {
+    const saved = await cacheGetMany<ReportGame>(urls.map(url => reportGameCacheKey(url, depth, username)))
+    const games = new Map<string, ReportGame>()
+
+    for (const url of urls) {
+        const cached = saved.get(reportGameCacheKey(url, depth, username))
+        if (cached && isSavedGameFor(cached, url, username)) games.set(url, cached)
+    }
+
+    return games
 }
 
 function playerWinChance(entry: move, color: "w" | "b"): number | null {
@@ -934,6 +967,20 @@ export async function analyzeReportGame(worker: Worker | Worker[], game: ChessCo
     }
 }
 
+
+export async function analyzeReportGameCached(worker: Worker | Worker[], game: ChessComGame, username: string, depth: number, openings: openings, signal: AbortSignal, onProgress?: (progress: number) => void, options?: ParsePGNOptions): Promise<{ game: ReportGame, cached: boolean }> {
+    const cached = await getCachedReportGame(game.url, depth, username)
+    if (signal.aborted) throw abortError()
+
+    if (cached) {
+        onProgress?.(100)
+        return { game: cached, cached: true }
+    }
+
+    const analyzed = await analyzeReportGame(worker, game, username, depth, openings, signal, onProgress, options)
+    void cacheSet(reportGameCacheKey(game.url, depth, username), analyzed)
+    return { game: analyzed, cached: false }
+}
 
 function medianElo(values: number[]) {
     if (!values.length) return null
